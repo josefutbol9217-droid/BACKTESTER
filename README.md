@@ -1,0 +1,85 @@
+# Backtester DOGEUSDT
+
+Programa de escritorio para Windows (compatible con Windows 8/8.1 de 64 bits) para ver velas de los futuros de Binance y probar estrategias al estilo del «Probador de estrategias» de TradingView.
+
+El plan completo está en [`PLAN.md`](PLAN.md) y los requisitos originales en [`PROMPT_backtester.md`](PROMPT_backtester.md).
+
+## Instalar (usuario)
+
+1. Ve a **Releases** en este repositorio y descarga `Instalador_Backtester.exe` de la versión más reciente.
+2. Ábrelo. Si Windows SmartScreen avisa, pulsa **Más información → Ejecutar de todas formas**. El programa no está firmado digitalmente.
+3. El instalador crea accesos directos en el escritorio y en el menú Inicio. Si a tu PC le falta **Microsoft Edge WebView2** o **.NET Framework 4.8**, también los instala (para eso necesita internet).
+4. Abre **Backtester** desde el acceso directo.
+
+Si la ventana propia no se puede abrir, el programa se abre en tu navegador predeterminado y se cierra solo cuando cierras esa pestaña.
+
+**Dónde guarda las cosas:**
+- Datos de mercado: `Documentos\Backtester\data` (se podrá cambiar en la configuración).
+- Configuración y registros: `%APPDATA%\Backtester\` (los registros están en `logs\backtester.log`; envíamelos si algo falla).
+
+## Desarrollo
+
+Requisitos: Python 3.11 y Node.js 20.
+
+```bash
+python -m venv .venv
+```
+
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+```
+
+En Windows, la ruta es `.venv\Scripts\pip`.
+
+```bash
+python dev.py
+```
+
+`dev.py` arranca la API en `http://127.0.0.1:8765` y la interfaz con recarga en caliente en `http://localhost:5173`.
+
+Pruebas:
+
+```bash
+python -m pytest -q
+```
+
+Para ejecutar el programa como lo hace el instalador (después de `npm run build` en `frontend/`):
+
+```bash
+python backend/run.py
+```
+
+Agrega `--browser` para forzar que se abra en el navegador.
+
+## Generar de nuevo el instalador
+
+El instalador lo compila GitHub Actions en una máquina Windows (`.github/workflows/release.yml`):
+
+- **Versión publicada:** sube la versión en `backend/backtester/__init__.py`, haz commit y crea un tag:
+
+  ```bash
+  git tag v0.0.2
+  ```
+
+  ```bash
+  git push origin v0.0.2
+  ```
+
+  El workflow publica `Instalador_Backtester.exe` en **Releases**.
+- **Prueba sin publicar:** cada push a una rama `claude/**`, o una ejecución manual desde la pestaña **Actions**, genera el instalador como artefacto descargable de esa ejecución.
+
+El proceso:
+1. Compila la interfaz con Vite para Chromium 109.
+2. Instala Python 3.11 y ejecuta las pruebas.
+3. Empaqueta con PyInstaller y ejecuta una prueba de humo del `.exe`: la API responde y Numba funciona.
+4. Crea el instalador con Inno Setup, incluyendo el Universal CRT y los instaladores web de WebView2 y .NET 4.8 para Windows 8.1.
+
+## Estructura
+
+```
+backend/backtester/   paquete Python (API, lanzador, y en próximas fases: datos, indicadores, motor)
+backend/tests/        pruebas automáticas (pytest)
+frontend/             interfaz React + Vite + Lightweight Charts
+packaging/            PyInstaller (.spec), Inno Setup (.iss), ícono
+.github/workflows/    pruebas e instalador
+```

@@ -22,7 +22,7 @@
 ```
 BACKTESTER/
 ├─ backend/
-│  ├─ app/
+│  ├─ backtester/
 │  │  ├─ main.py            # arranque: uvicorn + pywebview (o navegador de respaldo)
 │  │  ├─ api/               # rutas FastAPI: datos, velas, backtest, estrategias, config
 │  │  ├─ config.py          # carpeta de datos, fuente de 1s, etc. (config.json del usuario)

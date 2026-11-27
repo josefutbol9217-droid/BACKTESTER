@@ -1,0 +1,111 @@
+name: Instalador de Windows
+
+# - Tag v*  -> compila y publica Instalador_Backtester.exe en GitHub Releases.
+# - Push a ramas claude/** o ejecución manual -> compila y deja el instalador como artefacto.
+on:
+  push:
+    tags: ["v*"]
+    branches: ["claude/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Compilar la interfaz (Chromium 109)
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: x64
+          cache: pip
+      - name: Instalar dependencias de Python
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt -r requirements-dev.txt
+
+      - name: Pruebas en Windows
+        run: python -m pytest -q
+
+      - name: Versión
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            v=$(python -c "import sys; sys.path.insert(0,'backend'); import backtester; print(backtester.__version__)")
+            echo "version=$v" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Componentes para Windows 8.1 (UCRT, WebView2, .NET 4.8)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force packaging/redist/ucrt | Out-Null
+          $ucrt = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Redist\*\ucrt\DLLs\x64" -Directory -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+          if ($ucrt) { Copy-Item "$($ucrt.FullName)\*.dll" packaging/redist/ucrt/; Write-Host "UCRT desde $($ucrt.FullName)" }
+          else { Write-Warning "No se encontró el UCRT redistribuible" }
+          try { Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile packaging/redist/MicrosoftEdgeWebview2Setup.exe }
+          catch { Write-Warning "No se pudo descargar WebView2: $_" }
+          try { Invoke-WebRequest "https://go.microsoft.com/fwlink/?LinkId=2085155" -OutFile packaging/redist/ndp48-web.exe }
+          catch { Write-Warning "No se pudo descargar .NET 4.8: $_" }
+          Get-ChildItem -Recurse packaging/redist | Select-Object FullName, Length
+
+      - name: Empaquetar con PyInstaller
+        run: pyinstaller --noconfirm packaging/backtester.spec
+
+      - name: Prueba de humo del .exe
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/Backtester/Backtester.exe -ArgumentList "--no-open","--port","8799" -PassThru
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Seconds 1
+            try { $h = Invoke-RestMethod http://127.0.0.1:8799/api/health; $ok = $true; break } catch {}
+          }
+          if (-not $ok) { Get-Content "$env:APPDATA\Backtester\logs\*.log" -ErrorAction SilentlyContinue; throw "El .exe no respondió" }
+          $d = Invoke-RestMethod http://127.0.0.1:8799/api/diagnostics
+          $d | ConvertTo-Json -Depth 4
+          if (-not $d.numba.ok) { throw "Numba falló dentro del .exe" }
+          $html = Invoke-WebRequest http://127.0.0.1:8799/ -UseBasicParsing
+          if ($html.Content -notmatch "<div id=`"root`">") { throw "La interfaz no se sirve" }
+          Stop-Process -Id $p.Id -Force
+
+      - name: Crear instalador con Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC falló" }
+          Get-Item dist\Instalador_Backtester.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Instalador_Backtester-${{ steps.ver.outputs.version }}
+          path: dist/Instalador_Backtester.exe
+
+      - name: Publicar en GitHub Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Backtester ${{ steps.ver.outputs.version }}
+          files: dist/Instalador_Backtester.exe
+          body: |
+            Descarga **Instalador_Backtester.exe**, ábrelo y sigue los pasos.
+            Si Windows SmartScreen avisa, pulsa «Más información» → «Ejecutar de todas formas».
