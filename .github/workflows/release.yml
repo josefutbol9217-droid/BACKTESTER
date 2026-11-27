@@ -1,7 +1,9 @@
 name: Instalador de Windows
 
 # - Tag v*  -> compila y publica Instalador_Backtester.exe en GitHub Releases.
-# - Push a ramas claude/** o ejecución manual -> compila y deja el instalador como artefacto.
+# - Push a ramas claude/** -> compila; si la versión de backend/backtester/__init__.py
+#   todavía no tiene Release (tag v<versión>), la publica automáticamente.
+# - Ejecución manual -> compila y deja el instalador como artefacto.
 on:
   push:
     tags: ["v*"]
@@ -47,9 +49,15 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
           else
             v=$(python -c "import sys; sys.path.insert(0,'backend'); import backtester; print(backtester.__version__)")
             echo "version=$v" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == push ]] && [[ -z "$(git ls-remote --tags origin "refs/tags/v$v")" ]]; then
+              echo "publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Componentes para Windows 8.1 (UCRT, WebView2, .NET 4.8)
@@ -101,9 +109,11 @@ jobs:
           path: dist/Instalador_Backtester.exe
 
       - name: Publicar en GitHub Releases
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: steps.ver.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          target_commitish: ${{ github.sha }}
           name: Backtester ${{ steps.ver.outputs.version }}
           files: dist/Instalador_Backtester.exe
           body: |

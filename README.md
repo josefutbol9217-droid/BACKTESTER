@@ -55,7 +55,8 @@ Agrega `--browser` para forzar que se abra en el navegador.
 
 El instalador lo compila GitHub Actions en una máquina Windows (`.github/workflows/release.yml`):
 
-- **Versión publicada:** sube la versión en `backend/backtester/__init__.py`, haz commit y crea un tag:
+- **Versión publicada (automática):** sube la versión en `backend/backtester/__init__.py` y haz push a una rama `claude/**`. Si esa versión todavía no tiene Release, el workflow la publica.
+- **Versión publicada (con tag):** también puedes crear un tag a mano:
 
   ```bash
   git tag v0.0.2
