@@ -31,14 +31,6 @@ export default function SettingsView({ diag, onSaved }) {
           <button className="btn primary" disabled={dir === cfg.data_dir} onClick={() => save({ data_dir: dir })}>Guardar</button>
         </div>
       </section>
-      <section className="card">
-        <h3>Fuente de las velas de 1 segundo</h3>
-        <p className="muted small">Se usan para saber qué se tocó primero cuando el SL y el TP caen en la misma vela.</p>
-        <label className="radio"><input type="radio" checked={cfg.second_source === 'futures_aggtrades'} onChange={() => save({ second_source: 'futures_aggtrades' })} />
-          <b>Futuros, desde aggTrades (exactas)</b> — el mismo mercado del backtest. Descarga más pesada.</label>
-        <label className="radio"><input type="radio" checked={cfg.second_source === 'spot'} onChange={() => save({ second_source: 'spot' })} />
-          <b>Spot</b> — descarga más liviana, pero es otro mercado (precios parecidos, no idénticos).</label>
-      </section>
       {msg?.ok && <p className="ok">{msg.ok}</p>}
       {msg?.err && <p className="warn">{msg.err}</p>}
       {diag && (

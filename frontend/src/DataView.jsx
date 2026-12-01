@@ -66,7 +66,7 @@ function DatasetRow({ d, busy, onVerify, onDelete, onDownload }) {
   return (
     <>
       <tr>
-        <td><b>{d.label}</b><div className="muted small">{d.market === 'spot' ? 'Spot' : 'Futuros USDⓈ-M'}</div></td>
+        <td><b>{d.label}</b><div className="muted small">Futuros USDⓈ-M</div></td>
         <td><Ranges ranges={d.ranges} />
           {d.missing_days > 0 && <div className="muted small">{d.missing_days} días no existen en Binance (antes del listado)</div>}
           {d.api_days > 0 && <div className="muted small">{d.api_days} días tomados de la API (recientes)</div>}
@@ -112,9 +112,6 @@ export default function DataView({ onDataChanged }) {
   const [start, setStart] = useState('2024-01-01')
   const [end, setEnd] = useState(todayIso())
   const [sel, setSel] = useState({ klines_1m: true, funding: true })
-  const [benchMonth, setBenchMonth] = useState(() => {
-    const d = new Date(); d.setUTCMonth(d.getUTCMonth() - 1); return d.toISOString().slice(0, 7)
-  })
   const lastState = useRef(null)
 
   const refresh = useCallback(async () => {
@@ -145,9 +142,9 @@ export default function DataView({ onDataChanged }) {
     lastState.current = job?.state
   }, [job, refresh])
 
-  const startSync = async (kinds, s = start, e = end) => {
+  const startSync = async (kinds) => {
     setErr(null)
-    try { setJob(await sendJSON('/api/data/sync', 'POST', { symbol: SYMBOL, start: s, end: e, kinds })) } catch (ex) { setErr(ex.message) }
+    try { setJob(await sendJSON('/api/data/sync', 'POST', { symbol: SYMBOL, start, end, kinds })) } catch (ex) { setErr(ex.message) }
   }
   const action = async (a) => { try { setJob(await sendJSON(`/api/data/job/${a}`)) } catch (ex) { setErr(ex.message) } }
   const verify = (kind) => sendJSON('/api/data/verify', 'POST', { symbol: SYMBOL, kind })
@@ -156,23 +153,20 @@ export default function DataView({ onDataChanged }) {
     try { await sendJSON('/api/data/delete', 'POST', { symbol: SYMBOL, kind: d.kind }); refresh(); onDataChanged?.() } catch (ex) { setErr(ex.message) }
   }
 
-  const secondKind = meta?.second_kind
   const options = meta ? [
     { kind: 'klines_1m', label: 'Velas 1m de futuros (base de todas las temporalidades)' },
-    { kind: 'funding', label: 'Funding rate' },
-    { kind: secondKind, label: secondKind === 'trades_1s' ? 'Velas 1s de futuros (exactas, desde aggTrades) — pesadas: ~100-200 MB por mes de descarga' : 'Velas 1s de spot — ~40-60 MB por mes de descarga' },
-    { kind: 'mark_1m', label: 'Precio de marca 1m (opcional, para estimar liquidaciones)' },
+    { kind: 'funding', label: 'Funding rate de futuros' },
+    { kind: 'trades_1s', label: 'Velas 1s de futuros (exactas, desde aggTrades) — pesadas: ~100-200 MB por mes de descarga' },
+    { kind: 'mark_1m', label: 'Precio de marca 1m de futuros (opcional, para estimar liquidaciones)' },
   ] : []
   const chosen = Object.keys(sel).filter((k) => sel[k] && options.some((o) => o.kind === k))
 
-  const [by, bm] = benchMonth.split('-').map(Number)
-  const benchEnd = new Date(Date.UTC(by, bm, 0)).toISOString().slice(0, 10)
 
   return (
     <div className="page">
       <section className="card">
         <h3>Descargar / actualizar datos — {SYMBOL}</h3>
-        <p className="muted small">El programa revisa lo que ya tienes y baja <b>solo lo que falta</b>. Todo queda guardado en tu PC y se puede usar sin internet.</p>
+        <p className="muted small">El programa revisa lo que ya tienes y baja <b>solo lo que falta</b>, todo del mercado de <b>futuros</b>. Usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API. Todo queda guardado en tu PC y se puede usar sin internet.</p>
         <div className="row gap wrap">
           <label>Desde <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} /></label>
           <label>Hasta <input type="date" value={end} min={start} max={todayIso()} onChange={(e) => setEnd(e.target.value)} /></label>
@@ -200,21 +194,13 @@ export default function DataView({ onDataChanged }) {
         <table className="tbl">
           <thead><tr><th>Datos</th><th>Rangos descargados</th><th>Huecos</th><th>Duplicados</th><th>Filas</th><th>Tamaño</th><th></th></tr></thead>
           <tbody>
-            {inv?.datasets.map((d) => (
+            {inv?.datasets.filter((d) => d.market !== 'spot').map((d) => (
               <DatasetRow key={d.kind} d={d} busy={busy} onVerify={verify} onDelete={del} onDownload={(k) => startSync([k])} />
             ))}
           </tbody>
         </table>
       </section>
 
-      <section className="card">
-        <h3>Medir las velas de 1 segundo (1 mes)</h3>
-        <p className="muted small">Descarga un mes de cada fuente de 1 s para ver cuánto pesa y cuánto tarda en tu PC antes de bajar años enteros. Los resultados aparecen en el cuadro de progreso.</p>
-        <div className="row gap">
-          <input type="month" value={benchMonth} max={todayIso().slice(0, 7)} onChange={(e) => setBenchMonth(e.target.value)} />
-          <button className="btn" disabled={busy} onClick={() => startSync(['spot_1s', 'trades_1s'], `${benchMonth}-01`, benchEnd)}>Medir spot vs futuros</button>
-        </div>
-      </section>
     </div>
   )
 }

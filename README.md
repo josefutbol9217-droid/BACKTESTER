@@ -24,7 +24,7 @@ En la pestaña **Datos**:
 2. Pulsa **Descargar / actualizar datos**. El programa baja **solo lo que falta**, verifica cada archivo con su CHECKSUM y lo convierte a formato binario. Puedes pausar o cancelar; al volver, retoma donde quedó.
 3. La tabla **Lo que tienes descargado** muestra los rangos, huecos, duplicados y tamaño en disco, con botones para descargar lo que falta, verificar o borrar.
 
-En **Configuración** eliges la carpeta de datos y la fuente de las velas de 1 segundo (por defecto, futuros desde aggTrades).
+Todo es del mercado de **futuros USDⓈ-M**. El programa usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API, y no puede operar. En **Configuración** eliges la carpeta de datos.
 
 La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
