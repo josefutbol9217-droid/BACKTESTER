@@ -34,3 +34,7 @@ def test_demo_candles_are_valid_ohlc():
     for o, h, l, cl in zip(c["open"], c["high"], c["low"], c["close"]):
         assert l <= min(o, cl) and h >= max(o, cl)
     assert all(b - a == 300 for a, b in zip(c["time"], c["time"][1:]))
+
+
+def test_selftest_runs_numba_data_functions():
+    assert client().get("/api/selftest").json() == {"ok": True}

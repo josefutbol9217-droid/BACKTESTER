@@ -13,6 +13,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .api_data import router as data_router
+from .api_data import shutdown_service
 from .config import load_config
 from .paths import app_state_dir, frontend_dist
 from .winenv import dotnet_release, os_description, webview2_version
@@ -87,6 +89,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
     state = state or AppState()
     app = FastAPI(title="Backtester", version=__version__)
     app.state.bt = state
+    app.include_router(data_router)
+    app.add_event_handler("shutdown", shutdown_service)
 
     @app.get("/api/health")
     def health():
@@ -120,6 +124,17 @@ def create_app(state: AppState | None = None) -> FastAPI:
             "machine": platform.machine(),
         }
 
+    @app.get("/api/selftest")
+    def selftest():
+        """Ejercita las funciones de Numba del gestor de datos (usado por la prueba del .exe)."""
+        from .data.bars import resample, trades_to_seconds
+
+        t = np.arange(0, 600_000, 250, dtype=np.int64)
+        p = 0.1 + np.sin(t / 1e5)
+        sec = trades_to_seconds(t, p, np.ones_like(p))
+        m1 = resample(sec, 60_000)
+        return {"ok": int(sec["time"].shape[0]) == 600 and int(m1["time"].shape[0]) == 10}
+
     @app.get("/api/demo/candles")
     def candles(n: int = 3000):
         n = max(10, min(n, 20000))
@@ -131,6 +146,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
 
         @app.get("/{path:path}", include_in_schema=False)
         def spa(path: str):
+            if path.startswith("api/"):
+                return JSONResponse({"detail": "No encontrado"}, status_code=404)
             candidate = (dist / path).resolve()
             if path and candidate.is_file() and dist.resolve() in candidate.parents:
                 return FileResponse(candidate)

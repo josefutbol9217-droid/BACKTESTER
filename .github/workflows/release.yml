@@ -77,21 +77,44 @@ jobs:
       - name: Empaquetar con PyInstaller
         run: pyinstaller --noconfirm packaging/backtester.spec
 
-      - name: Prueba de humo del .exe
+      - name: Prueba de humo del .exe (API, Numba y una descarga real)
         shell: pwsh
         run: |
+          $env:BACKTESTER_HOME = "$env:RUNNER_TEMP\bt_home"
           $p = Start-Process dist/Backtester/Backtester.exe -ArgumentList "--no-open","--port","8799" -PassThru
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Seconds 1
             try { $h = Invoke-RestMethod http://127.0.0.1:8799/api/health; $ok = $true; break } catch {}
           }
-          if (-not $ok) { Get-Content "$env:APPDATA\Backtester\logs\*.log" -ErrorAction SilentlyContinue; throw "El .exe no respondió" }
+          if (-not $ok) { Get-Content "$env:BACKTESTER_HOME\logs\*.log" -ErrorAction SilentlyContinue; throw "El .exe no respondió" }
           $d = Invoke-RestMethod http://127.0.0.1:8799/api/diagnostics
           $d | ConvertTo-Json -Depth 4
           if (-not $d.numba.ok) { throw "Numba falló dentro del .exe" }
+          $st = Invoke-RestMethod http://127.0.0.1:8799/api/selftest
+          if (-not $st.ok) { throw "Las funciones de datos fallaron dentro del .exe" }
           $html = Invoke-WebRequest http://127.0.0.1:8799/ -UseBasicParsing
           if ($html.Content -notmatch "<div id=`"root`">") { throw "La interfaz no se sirve" }
+
+          $cfg = @{ data_dir = "$env:RUNNER_TEMP\bt_datos" } | ConvertTo-Json
+          Invoke-RestMethod -Method Put -ContentType "application/json" -Body $cfg http://127.0.0.1:8799/api/config | Out-Null
+          $body = @{ symbol = "DOGEUSDT"; start = "2024-01-01"; end = "2024-01-31"; kinds = @("klines_1m", "funding") } | ConvertTo-Json
+          Invoke-RestMethod -Method Post -ContentType "application/json" -Body $body http://127.0.0.1:8799/api/data/sync | Out-Null
+          for ($i = 0; $i -lt 180; $i++) {
+            Start-Sleep -Seconds 1
+            $j = Invoke-RestMethod http://127.0.0.1:8799/api/data/job
+            if ($j.state -in @("terminado", "cancelado", "error")) { break }
+          }
+          $j | ConvertTo-Json -Depth 4
+          $inv = Invoke-RestMethod "http://127.0.0.1:8799/api/data/inventory?symbol=DOGEUSDT"
+          $k = $inv.datasets | Where-Object { $_.kind -eq "klines_1m" }
+          Write-Host "Velas 1m: $($k.rows) filas, huecos $($k.gaps)"
+          if ($j.state -ne "terminado" -or $k.rows -ne 44640) {
+            Get-Content "$env:BACKTESTER_HOME\logs\*.log" -ErrorAction SilentlyContinue
+            throw "La descarga de prueba falló"
+          }
+          $c = Invoke-RestMethod "http://127.0.0.1:8799/api/candles?tf=1D&limit=50"
+          if ($c.time.Count -ne 31) { throw "Las velas diarias no se generaron" }
           Stop-Process -Id $p.Id -Force
 
       - name: Crear instalador con Inno Setup

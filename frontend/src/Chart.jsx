@@ -10,7 +10,7 @@ const THEME = {
   localization: { locale: 'es-ES' },
 }
 
-export default function Chart({ data, ema }) {
+export default function Chart({ data }) {
   const box = useRef(null)
 
   useEffect(() => {
@@ -30,13 +30,9 @@ export default function Chart({ data, ema }) {
       time: t, value: data.volume[i],
       color: data.close[i] >= data.open[i] ? 'rgba(8,153,129,0.45)' : 'rgba(242,54,69,0.45)',
     })))
-    if (ema) {
-      const line = chart.addLineSeries({ color: '#2962ff', lineWidth: 2, priceLineVisible: false })
-      line.setData(data.time.map((t, i) => ({ time: t, value: ema[i] })))
-    }
-    chart.timeScale().setVisibleLogicalRange({ from: data.time.length - 200, to: data.time.length + 5 })
+    if (data.time.length) chart.timeScale().setVisibleLogicalRange({ from: data.time.length - 200, to: data.time.length + 5 })
     return () => chart.remove()
-  }, [data, ema])
+  }, [data])
 
   return <div ref={box} className="chart" />
 }

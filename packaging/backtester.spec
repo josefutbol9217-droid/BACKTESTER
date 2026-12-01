@@ -31,6 +31,8 @@ a = Analysis(
     hiddenimports=hiddenimports,
     excludes=["tkinter", "matplotlib", "IPython", "pytest", "PyQt5", "PySide6", "gi"],
     noarchive=False,
+    # El código propio también va como .py: Numba necesita el fuente para guardar su caché.
+    module_collection_mode={"backtester": "pyz+py"},
 )
 pyz = PYZ(a.pure)
 exe = EXE(

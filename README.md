@@ -14,8 +14,19 @@ El plan completo está en [`PLAN.md`](PLAN.md) y los requisitos originales en [`
 Si la ventana propia no se puede abrir, el programa se abre en tu navegador predeterminado y se cierra solo cuando cierras esa pestaña.
 
 **Dónde guarda las cosas:**
-- Datos de mercado: `Documentos\Backtester\data` (se podrá cambiar en la configuración).
+- Datos de mercado: `Documentos\Backtester\data` (se puede cambiar en «Configuración»).
 - Configuración y registros: `%APPDATA%\Backtester\` (los registros están en `logs\backtester.log`; envíamelos si algo falla).
+
+## Uso: datos
+
+En la pestaña **Datos**:
+1. Elige las fechas **Desde** y **Hasta** y marca qué quieres descargar. Las velas de 1m de futuros son la base: todas las demás temporalidades se calculan a partir de ellas.
+2. Pulsa **Descargar / actualizar datos**. El programa baja **solo lo que falta**, verifica cada archivo con su CHECKSUM y lo convierte a formato binario. Puedes pausar o cancelar; al volver, retoma donde quedó.
+3. La tabla **Lo que tienes descargado** muestra los rangos, huecos, duplicados y tamaño en disco, con botones para descargar lo que falta, verificar o borrar.
+
+En **Configuración** eliges la carpeta de datos y la fuente de las velas de 1 segundo (por defecto, futuros desde aggTrades).
+
+La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
 ## Desarrollo
 
@@ -72,13 +83,15 @@ El instalador lo compila GitHub Actions en una máquina Windows (`.github/workfl
 El proceso:
 1. Compila la interfaz con Vite para Chromium 109.
 2. Instala Python 3.11 y ejecuta las pruebas.
-3. Empaqueta con PyInstaller y ejecuta una prueba de humo del `.exe`: la API responde y Numba funciona.
+3. Empaqueta con PyInstaller y ejecuta una prueba de humo del `.exe`: la API responde, Numba funciona y hace una descarga real de un mes de datos.
 4. Crea el instalador con Inno Setup, incluyendo el Universal CRT y los instaladores web de WebView2 y .NET 4.8 para Windows 8.1.
 
 ## Estructura
 
 ```
-backend/backtester/   paquete Python (API, lanzador, y en próximas fases: datos, indicadores, motor)
+backend/backtester/        paquete Python: API, lanzador
+backend/backtester/data/   gestor de datos: descarga, verificación, almacenamiento binario, índice, resampling
+backend/backtester/tools/  herramientas (validación del resampling)
 backend/tests/        pruebas automáticas (pytest)
 frontend/             interfaz React + Vite + Lightweight Charts
 packaging/            PyInstaller (.spec), Inno Setup (.iss), ícono
