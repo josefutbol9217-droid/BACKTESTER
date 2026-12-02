@@ -64,3 +64,9 @@ def log_dir() -> Path:
 
 def default_data_dir() -> Path:
     return _documents_dir() / APP_NAME / "data"
+
+
+def downloads_dir() -> Path:
+    """Carpeta «Descargas» del usuario (en Windows en español se llama Downloads en disco)."""
+    override = os.environ.get("BACKTESTER_DOWNLOADS")
+    return Path(override) if override else Path.home() / "Downloads"

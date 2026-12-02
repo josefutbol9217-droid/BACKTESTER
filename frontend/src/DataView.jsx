@@ -3,7 +3,7 @@ import { getJSON, sendJSON } from './api.js'
 import { fmtBytes, fmtDay, fmtDur, fmtMs, fmtNum, todayIso } from './format.js'
 
 const SYMBOL = 'DOGEUSDT'
-const ACTIVE = ['preparando', 'descargando', 'pausado']
+const ACTIVE = ['preparando', 'descargando', 'pausado', 'importando']
 
 function Progress({ job, onAction }) {
   if (!job) return null
@@ -14,7 +14,7 @@ function Progress({ job, onAction }) {
   return (
     <section className="card">
       <div className="row space">
-        <h3>Descarga {fmtDay(job.start)} → {fmtDay(job.end)} <span className={`badge ${job.state}`}>{job.state}</span></h3>
+        <h3>{job.kind_of_job === 'import' ? 'Importación de paquetes' : <>Descarga {fmtDay(job.start)} → {fmtDay(job.end)}</>} <span className={`badge ${job.state}`}>{job.state}</span></h3>
         <div className="row gap">
           {job.state === 'descargando' && <button className="btn" onClick={() => onAction('pause')}>⏸ Pausar</button>}
           {job.state === 'pausado' && <button className="btn" onClick={() => onAction('resume')}>▶ Continuar</button>}
@@ -26,8 +26,8 @@ function Progress({ job, onAction }) {
         <span>{pct.toFixed(1)} %</span>
         <span>{fmtBytes(job.done_bytes)} de {fmtBytes(job.total_bytes)}</span>
         <span>Archivos {job.done_files}/{job.total_files}</span>
-        {active && <span>Velocidad {fmtBytes(job.speed_bps)}/s</span>}
-        {active && <span>Faltan ≈ {fmtDur(job.eta_s)}</span>}
+        {active && job.kind_of_job !== 'import' && <span>Velocidad {fmtBytes(job.speed_bps)}/s</span>}
+        {active && job.kind_of_job !== 'import' && <span>Faltan ≈ {fmtDur(job.eta_s)}</span>}
         <span>Tiempo {fmtDur(job.elapsed_s)}</span>
         {job.missing_files > 0 && <span className="muted">{job.missing_files} no existen en Binance</span>}
       </div>
@@ -47,6 +47,45 @@ function Progress({ job, onAction }) {
           ))}</tbody>
         </table>
       )}
+    </section>
+  )
+}
+
+function Packs({ busy, onImport, version }) {
+  const [info, setInfo] = useState(null)
+  const [err, setErr] = useState(null)
+  const load = useCallback(() => getJSON('/api/data/packs').then(setInfo).catch((e) => setErr(e.message)), [])
+  useEffect(() => { load() }, [load, version])
+  const pending = info?.packs.filter((p) => !p.error && !p.imported) || []
+  const bad = info?.packs.filter((p) => p.error) || []
+  const done = info?.packs.filter((p) => p.imported) || []
+  const openFolder = async () => {
+    const r = await sendJSON('/api/data/packs/open-folder')
+    if (!r.ok) setErr(`Abre a mano: ${r.path}`)
+  }
+  return (
+    <section className="card">
+      <div className="row space">
+        <h3>Paquetes preparados en la nube</h3>
+        <button className="btn small" onClick={load}>↻ Buscar de nuevo</button>
+      </div>
+      <p className="muted small">
+        Para no descargar las velas de 1 s en tu PC: se preparan en la nube (GitHub) ya convertidas y comprimidas
+        (≈ 13–25 MB por mes en vez de 115–220 MB). Descarga los archivos <b>.btpack.zip</b> desde la publicación
+        «Datos: …» de GitHub, déjalos en tu carpeta <b>Descargas</b> (o en la carpeta de importación) y pulsa <b>Importar</b>.
+      </p>
+      <p className="muted small">Se buscan en: {info?.dirs.join('  ·  ')} <button className="link" onClick={openFolder}>abrir carpeta de importación</button></p>
+      {info && (
+        <p>
+          {pending.length > 0
+            ? <>Encontré <b>{pending.length}</b> paquete(s) nuevo(s) ({fmtBytes(pending.reduce((a, p) => a + p.size, 0))}): {pending.map((p) => `${p.kind} ${p.month}`).join(', ')}</>
+            : <span className="muted">No hay paquetes nuevos.</span>}
+          {done.length > 0 && <span className="muted small"> · {done.length} ya importado(s)</span>}
+        </p>
+      )}
+      {bad.length > 0 && <ul className="warn small">{bad.map((p) => <li key={p.file}>{p.error}</li>)}</ul>}
+      <button className="btn primary" disabled={busy || !pending.length} onClick={onImport}>⇪ Importar paquetes</button>
+      {err && <p className="warn">{err}</p>}
     </section>
   )
 }
@@ -147,6 +186,10 @@ export default function DataView({ onDataChanged }) {
     try { setJob(await sendJSON('/api/data/sync', 'POST', { symbol: SYMBOL, start, end, kinds })) } catch (ex) { setErr(ex.message) }
   }
   const action = async (a) => { try { setJob(await sendJSON(`/api/data/job/${a}`)) } catch (ex) { setErr(ex.message) } }
+  const importPacks = async () => {
+    setErr(null)
+    try { setJob(await sendJSON('/api/data/packs/import')) } catch (ex) { setErr(ex.message) }
+  }
   const verify = (kind) => sendJSON('/api/data/verify', 'POST', { symbol: SYMBOL, kind })
   const del = async (d) => {
     if (!window.confirm(`¿Borrar todos los datos de «${d.label}»? Se pueden volver a descargar.`)) return
@@ -181,6 +224,8 @@ export default function DataView({ onDataChanged }) {
       </section>
 
       <Progress job={job} onAction={action} />
+
+      <Packs busy={busy} onImport={importPacks} version={job?.state} />
 
       <section className="card">
         <div className="row space">

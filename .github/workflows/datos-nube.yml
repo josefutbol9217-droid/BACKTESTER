@@ -1,0 +1,107 @@
+name: Preparar datos en la nube
+
+# Descarga de Binance, convierte y comprime meses completos de datos (por defecto, velas de 1 s
+# de futuros desde aggTrades) y los publica como paquetes en una Release «datos-…».
+# Se ejecuta al cambiar datos/solicitud.json en una rama claude/**, o a mano desde «Actions».
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["datos/solicitud.json"]
+  workflow_dispatch:
+    inputs:
+      symbol: { description: "Par", default: "DOGEUSDT" }
+      kind: { description: "Tipo (trades_1s, klines_1m, funding, mark_1m)", default: "trades_1s" }
+      desde: { description: "Primer mes (AAAA-MM)", default: "2024-01" }
+      hasta: { description: "Último mes completo (AAAA-MM)", default: "2026-11" }
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      symbol: ${{ steps.p.outputs.symbol }}
+      kind: ${{ steps.p.outputs.kind }}
+      chunks: ${{ steps.p.outputs.chunks }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: p
+        shell: python
+        env:
+          IN_SYMBOL: ${{ inputs.symbol }}
+          IN_KIND: ${{ inputs.kind }}
+          IN_DESDE: ${{ inputs.desde }}
+          IN_HASTA: ${{ inputs.hasta }}
+        run: |
+          import json, os
+          req = json.load(open("datos/solicitud.json"))
+          sym = (os.environ.get("IN_SYMBOL") or req["symbol"]).upper()
+          kind = os.environ.get("IN_KIND") or req["kind"]
+          a = os.environ.get("IN_DESDE") or req["desde"]
+          b = os.environ.get("IN_HASTA") or req["hasta"]
+          months, y, m = [], int(a[:4]), int(a[5:])
+          while f"{y:04d}-{m:02d}" <= b:
+              months.append(f"{y:04d}-{m:02d}")
+              y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+          chunks = [{"desde": months[i], "hasta": months[min(i + 5, len(months) - 1)]} for i in range(0, len(months), 6)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"symbol={sym}\nkind={kind}\nchunks={json.dumps(chunks)}\n")
+          print(sym, kind, chunks)
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        chunk: ${{ fromJson(needs.plan.outputs.chunks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Descargar, convertir y empaquetar ${{ matrix.chunk.desde }} → ${{ matrix.chunk.hasta }}
+        working-directory: backend
+        run: python -m backtester.tools.build_packs ${{ needs.plan.outputs.symbol }} ${{ needs.plan.outputs.kind }} ${{ matrix.chunk.desde }} ${{ matrix.chunk.hasta }} ../paquetes ${{ runner.temp }}/trabajo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: paquetes-${{ matrix.chunk.desde }}
+          path: paquetes/*.btpack.zip
+          retention-days: 3
+          compression-level: 0
+
+  publish:
+    needs: [plan, build]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: paquetes-*
+          path: paquetes
+          merge-multiple: true
+      - name: Resumen
+        run: |
+          ls -la paquetes
+          du -ch paquetes/*.btpack.zip | tail -1
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: datos-${{ needs.plan.outputs.symbol }}-${{ needs.plan.outputs.kind }}
+          target_commitish: ${{ github.sha }}
+          name: "Datos: ${{ needs.plan.outputs.symbol }} ${{ needs.plan.outputs.kind }}"
+          prerelease: true
+          make_latest: false
+          files: paquetes/*.btpack.zip
+          body: |
+            Paquetes de datos ya convertidos, uno por mes (formato del Backtester, verificados con SHA-256).
+
+            **Cómo usarlos:**
+            1. Descarga los archivos `.btpack.zip` que quieras. Déjalos en tu carpeta **Descargas**.
+            2. En el programa: pestaña **Datos** → **Importar paquetes**.
+
+            Esta publicación no es el programa: el instalador está en las versiones «Backtester x.y.z».

@@ -10,6 +10,7 @@ import numpy as np
 
 from .bars import gaps
 from .datasets import ALL_TFS, DATASETS, DERIVED_TFS, derived_kind
+from .packs import ImportJob, default_pack_dirs, find_packs, pack_status
 from .repo import Repo, real_gaps
 from .sync import SyncJob, utc_today
 
@@ -55,6 +56,25 @@ class DataService:
             if end < start:
                 raise ValueError("La fecha de fin es anterior a la de inicio")
             job = SyncJob(self.repo, symbol, kinds, start, end, **kw)
+            self.job = job
+            job.start_background()
+            return job
+
+    # --- paquetes preparados en la nube ------------------------------------------------
+    def pack_dirs(self) -> list[Path]:
+        return default_pack_dirs(self.data_dir)
+
+    def list_packs(self) -> list[dict]:
+        return [pack_status(self.repo, p) for p in find_packs(self.pack_dirs())]
+
+    def start_import(self, only_new: bool = True) -> ImportJob:
+        with self._lock:
+            if self.job and self.job.running:
+                raise RuntimeError("Espera a que termine la tarea en curso")
+            packs = [p for p in self.list_packs() if "error" not in p and not (only_new and p["imported"])]
+            if not packs:
+                raise ValueError("No hay paquetes nuevos para importar")
+            job = ImportJob(self.repo, [Path(p["path"]) for p in packs])
             self.job = job
             job.start_background()
             return job

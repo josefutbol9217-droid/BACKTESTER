@@ -184,6 +184,34 @@ def coverage(kind: str, start: str, end: str, symbol: str = "DOGEUSDT"):
     return service().coverage(symbol, kind, _date(start, "start"), _date(end, "end"))
 
 
+@router.get("/data/packs")
+def packs():
+    svc = service()
+    svc.pack_dirs()[1].mkdir(parents=True, exist_ok=True)
+    return {"dirs": [str(d) for d in svc.pack_dirs()], "packs": svc.list_packs()}
+
+
+@router.post("/data/packs/import")
+def import_packs():
+    try:
+        return service().start_import().snapshot()
+    except RuntimeError as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@router.post("/data/packs/open-folder")
+def open_pack_folder():
+    """Abre la carpeta de importación en el Explorador de Windows."""
+    folder = service().pack_dirs()[1]
+    folder.mkdir(parents=True, exist_ok=True)
+    if hasattr(os, "startfile"):
+        os.startfile(folder)  # noqa: S606 - carpeta propia del programa
+        return {"ok": True}
+    return {"ok": False, "path": str(folder)}
+
+
 @router.get("/data/log")
 def data_log(limit: int = 100):
     return service().repo.index.recent_log(limit)
