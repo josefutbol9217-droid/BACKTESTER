@@ -22,7 +22,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       symbol: ${{ steps.p.outputs.symbol }}
-      kind: ${{ steps.p.outputs.kind }}
       chunks: ${{ steps.p.outputs.chunks }}
     steps:
       - uses: actions/checkout@v4
@@ -37,17 +36,22 @@ jobs:
           import json, os
           req = json.load(open("datos/solicitud.json"))
           sym = (os.environ.get("IN_SYMBOL") or req["symbol"]).upper()
-          kind = os.environ.get("IN_KIND") or req["kind"]
-          a = os.environ.get("IN_DESDE") or req["desde"]
-          b = os.environ.get("IN_HASTA") or req["hasta"]
-          months, y, m = [], int(a[:4]), int(a[5:])
-          while f"{y:04d}-{m:02d}" <= b:
-              months.append(f"{y:04d}-{m:02d}")
-              y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-          chunks = [{"desde": months[i], "hasta": months[min(i + 5, len(months) - 1)]} for i in range(0, len(months), 6)]
+          pedidos = req["pedidos"]
+          if os.environ.get("IN_KIND"):
+              pedidos = [{"kind": os.environ["IN_KIND"], "desde": os.environ["IN_DESDE"], "hasta": os.environ["IN_HASTA"],
+                          "meses_por_tarea": 4 if os.environ["IN_KIND"] == "trades_1s" else 84}]
+          chunks = []
+          for p in pedidos:
+              months, y, m = [], int(p["desde"][:4]), int(p["desde"][5:])
+              while f"{y:04d}-{m:02d}" <= p["hasta"]:
+                  months.append(f"{y:04d}-{m:02d}")
+                  y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+              n = int(p.get("meses_por_tarea", 6))
+              for i in range(0, len(months), n):
+                  chunks.append({"kind": p["kind"], "desde": months[i], "hasta": months[min(i + n, len(months)) - 1]})
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"symbol={sym}\nkind={kind}\nchunks={json.dumps(chunks)}\n")
-          print(sym, kind, chunks)
+              f.write(f"symbol={sym}\nchunks={json.dumps(chunks)}\n")
+          print(sym, json.dumps(chunks, indent=1))
 
   build:
     needs: plan
@@ -64,13 +68,13 @@ jobs:
           python-version: "3.11"
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Descargar, convertir y empaquetar ${{ matrix.chunk.desde }} → ${{ matrix.chunk.hasta }}
+      - name: ${{ matrix.chunk.kind }} ${{ matrix.chunk.desde }} → ${{ matrix.chunk.hasta }}
         working-directory: backend
-        run: python -m backtester.tools.build_packs ${{ needs.plan.outputs.symbol }} ${{ needs.plan.outputs.kind }} ${{ matrix.chunk.desde }} ${{ matrix.chunk.hasta }} ../paquetes ${{ runner.temp }}/trabajo
+        run: python -m backtester.tools.build_packs ${{ needs.plan.outputs.symbol }} ${{ matrix.chunk.kind }} ${{ matrix.chunk.desde }} ${{ matrix.chunk.hasta }} ../paquetes ${{ runner.temp }}/trabajo
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: paquetes-${{ matrix.chunk.desde }}
+          name: paquetes-${{ matrix.chunk.kind }}-${{ matrix.chunk.desde }}
           path: paquetes/*.btpack.zip
           retention-days: 3
           compression-level: 0
@@ -89,19 +93,20 @@ jobs:
         run: |
           ls -la paquetes
           du -ch paquetes/*.btpack.zip | tail -1
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: datos-${{ needs.plan.outputs.symbol }}-${{ needs.plan.outputs.kind }}
-          target_commitish: ${{ github.sha }}
-          name: "Datos: ${{ needs.plan.outputs.symbol }} ${{ needs.plan.outputs.kind }}"
-          prerelease: true
-          make_latest: false
-          files: paquetes/*.btpack.zip
-          body: |
-            Paquetes de datos ya convertidos, uno por mes (formato del Backtester, verificados con SHA-256).
-
-            **Cómo usarlos:**
-            1. Descarga los archivos `.btpack.zip` que quieras. Déjalos en tu carpeta **Descargas**.
-            2. En el programa: pestaña **Datos** → **Importar paquetes**.
-
-            Esta publicación no es el programa: el instalador está en las versiones «Backtester x.y.z».
+      - name: Publicar (una publicación «datos-…» por tipo de datos)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SYMBOL: ${{ needs.plan.outputs.symbol }}
+        run: |
+          set -e
+          for kind in $(ls paquetes | sed -E "s/^${SYMBOL}-(.+)-[0-9]{4}-[0-9]{2}\.btpack\.zip$/\1/" | sort -u); do
+            tag="datos-${SYMBOL}-${kind}"
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+                --title "Datos: ${SYMBOL} ${kind}" \
+                --notes "Paquetes de datos ya convertidos, uno por mes (formato del Backtester, verificados con SHA-256). El programa los descarga solo desde «Datos → Descargar / actualizar datos». Esta publicación no es el programa."
+            fi
+            gh release upload "$tag" paquetes/${SYMBOL}-${kind}-*.btpack.zip --clobber
+            echo "$tag: $(ls paquetes/${SYMBOL}-${kind}-*.btpack.zip | wc -l) paquetes"
+          done

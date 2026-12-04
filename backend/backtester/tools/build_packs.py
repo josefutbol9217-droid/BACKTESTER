@@ -11,7 +11,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 
-from ..data.datasets import DATASETS
+from ..data.datasets import DATASETS, DERIVED_TFS
 from ..data.packs import build_month_pack
 from ..data.service import DataService
 
@@ -39,14 +39,18 @@ def main(argv: list[str]) -> int:
         job.wait()
         snap = job.snapshot()
         pack = build_month_pack(svc.repo, symbol, kind, month, out)
-        if pack is None:
+        st = svc.repo.index.day_status(DATASETS[kind].key(symbol), f"{month}-01", f"{month}-31")
+        if pack is None and st and all(v == "missing" for v in st.values()):
+            print(f"{month}: no existe en Binance (antes de que el par se listara)", flush=True)
+        elif pack is None:
             failed += 1
             print(f"{month}: INCOMPLETO — {snap['message']} {snap['errors'][:3]}", flush=True)
         else:
             mb = pack.stat().st_size / 1e6
             print(f"{month}: {pack.name} {mb:.1f} MB ({snap['elapsed_s']} s)", flush=True)
         # libera espacio: el paquete ya tiene los datos
-        svc.repo.store.delete_months(DATASETS[kind].market, symbol, kind, [month])
+        for k in [kind] + ([f"klines_{tf}" for tf in DERIVED_TFS] if kind == "klines_1m" else []):
+            svc.repo.store.delete_months(DATASETS[kind].market, symbol, k, [month])
     svc.close()
     return 1 if failed else 0
 
