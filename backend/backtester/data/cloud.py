@@ -290,6 +290,15 @@ class CloudJob:
         return final
 
     # --- progreso -------------------------------------------------------------------------------
+    def _state(self) -> str:
+        st = self.state
+        # Entre el paso 1 y el paso 2 la tarea todavía no terminó.
+        if st == "terminado" and self.then_sync and self.finished is None:
+            st = "descargando"
+        if not self._resume.is_set() and st in ("descargando", "preparando"):
+            st = "pausado"
+        return st
+
     def snapshot(self) -> dict:
         if self.sub is not None:
             snap = self.sub.snapshot()
@@ -313,7 +322,7 @@ class CloudJob:
                 "kinds": self.kinds,
                 "start": self.start.isoformat(),
                 "end": self.end.isoformat(),
-                "state": "pausado" if not self._resume.is_set() and self.state in ("descargando", "preparando") else self.state,
+                "state": self._state(),
                 "message": self.message,
                 "total_files": self.total_files,
                 "done_files": self.done_files,

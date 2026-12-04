@@ -121,3 +121,14 @@ def test_repo_not_public_falls_back_to_binance(tmp_path):
     assert "repositorio es público" in snap["message"]
     assert svc.repo.store.months("um", "DOGEUSDT", "klines_1m") == ["2024-01"]
     svc.close()
+
+
+def test_no_premature_finished_state(tmp_path):
+    svc = DataService(tmp_path / "pc")
+    job = CloudJob(svc.repo, "DOGEUSDT", ["klines_1m"], date(2024, 1, 1), date(2024, 1, 31),
+                   cloud_repo=REPO, today=TODAY)
+    job.state = "terminado"  # paso 1 listo, paso 2 aún no empieza
+    assert job.snapshot()["state"] == "descargando"
+    job.finished = 1.0
+    assert job.snapshot()["state"] == "terminado"
+    svc.close()
