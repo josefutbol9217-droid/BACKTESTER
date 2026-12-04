@@ -19,6 +19,9 @@ class Config:
     second_source: str = "futures_aggtrades"
     symbols: list[str] = field(default_factory=lambda: ["DOGEUSDT"])
     default_symbol: str = "DOGEUSDT"
+    # Repositorio de GitHub con los paquetes de datos preparados en la nube (debe ser público).
+    cloud_repo: str = "josefutbol9217-droid/BACKTESTER"
+    use_cloud: bool = True
 
     def validate(self) -> None:
         if self.second_source not in SECOND_SOURCES:

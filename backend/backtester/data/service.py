@@ -10,6 +10,7 @@ import numpy as np
 
 from .bars import gaps
 from .datasets import ALL_TFS, DATASETS, DERIVED_TFS, derived_kind
+from .cloud import DEFAULT_CLOUD_REPO, CloudJob
 from .packs import ImportJob, default_pack_dirs, find_packs, pack_status
 from .repo import Repo, real_gaps
 from .sync import SyncJob, utc_today
@@ -49,13 +50,24 @@ class DataService:
         self.repo.close()
 
     # --- descargas ------------------------------------------------------------------
-    def start_sync(self, symbol: str, kinds: list[str], start: date, end: date, **kw) -> SyncJob:
+    def start_sync(
+        self, symbol: str, kinds: list[str], start: date, end: date, *, use_cloud: bool = False,
+        cloud_repo: str | None = None, **kw,
+    ):
         with self._lock:
             if self.job and self.job.running:
                 raise RuntimeError("Ya hay una descarga en curso")
             if end < start:
                 raise ValueError("La fecha de fin es anterior a la de inicio")
-            job = SyncJob(self.repo, symbol, kinds, start, end, **kw)
+            if use_cloud:
+                job = CloudJob(
+                    self.repo, symbol, kinds, start, end,
+                    cloud_repo=cloud_repo or DEFAULT_CLOUD_REPO, today=kw.get("today"),
+                    transport=kw.get("cloud_transport"), sync_transport=kw.get("transport"),
+                )
+            else:
+                kw.pop("cloud_transport", None)
+                job = SyncJob(self.repo, symbol, kinds, start, end, **kw)
             self.job = job
             job.start_background()
             return job

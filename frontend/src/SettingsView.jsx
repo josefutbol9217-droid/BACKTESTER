@@ -31,6 +31,11 @@ export default function SettingsView({ diag, onSaved }) {
           <button className="btn primary" disabled={dir === cfg.data_dir} onClick={() => save({ data_dir: dir })}>Guardar</button>
         </div>
       </section>
+      <section className="card">
+        <h3>Paquetes de la nube</h3>
+        <label><input type="checkbox" checked={cfg.use_cloud} onChange={(e) => save({ use_cloud: e.target.checked })} /> Usar los paquetes preparados en la nube al descargar (recomendado)</label>
+        <p className="muted small">Son los mismos datos de Binance, ya convertidos y comprimidos, publicados en el repositorio {cfg.cloud_repo}. Cada paquete se verifica (SHA-256) antes de usarlo. Si está desactivado, todo se baja directo desde Binance.</p>
+      </section>
       {msg?.ok && <p className="ok">{msg.ok}</p>}
       {msg?.err && <p className="warn">{msg.err}</p>}
       {diag && (

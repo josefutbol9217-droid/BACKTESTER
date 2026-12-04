@@ -26,12 +26,17 @@ En la pestaña **Datos**:
 
 Todo es del mercado de **futuros USDⓈ-M**. El programa usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API, y no puede operar. En **Configuración** eliges la carpeta de datos.
 
-### Velas de 1 segundo preparadas en la nube
+### Datos preparados en la nube
 
-Las velas de 1 s pesan mucho (100-220 MB por mes de descarga desde Binance). Para no bajarlas en tu PC, una tarea de GitHub Actions (`.github/workflows/datos-nube.yml`) las descarga, convierte y comprime en la nube (13-25 MB por mes) y las publica en la publicación **«Datos: DOGEUSDT trades_1s»** de Releases. Tu PC puede estar apagada mientras tanto.
+Las velas de 1 s pesan mucho (100-220 MB por mes de descarga desde Binance). Por eso una tarea de GitHub Actions (`.github/workflows/datos-nube.yml`) descarga, convierte y comprime en la nube las velas de 1 m, el funding y las velas de 1 s desde 2020 (13-25 MB por mes en el caso de 1 s). Las publica en Releases como **«Datos: DOGEUSDT …»**, y tu PC puede estar apagada mientras tanto.
 
-1. Descarga los archivos `.btpack.zip` de esa publicación y déjalos en tu carpeta **Descargas**.
-2. En el programa: **Datos → Importar paquetes**. Cada paquete se verifica (SHA-256) antes de importarlo.
+**Automático:** el botón **Descargar / actualizar datos** hace dos pasos:
+1. Baja primero de la nube los meses completos que te falten.
+2. Baja lo más reciente directo desde Binance.
+
+Cada paquete se verifica (SHA-256) antes de importarlo. Para eso el repositorio debe ser **público**. Si no lo es, todo se baja desde Binance. Se puede desactivar en **Configuración → Paquetes de la nube**.
+
+**Manual:** también puedes descargar los `.btpack.zip` de Releases, dejarlos en tu carpeta **Descargas** y pulsar **Datos → Importar paquetes**.
 
 Para pedir otro rango, cambia `datos/solicitud.json` (o ejecuta el workflow a mano desde **Actions**).
 

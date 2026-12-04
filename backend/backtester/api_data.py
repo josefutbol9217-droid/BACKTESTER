@@ -51,6 +51,7 @@ def _date(s: str, field: str) -> date:
 class ConfigIn(BaseModel):
     data_dir: str | None = None
     second_source: str | None = None
+    use_cloud: bool | None = None
 
 
 @router.get("/config")
@@ -80,6 +81,8 @@ def put_config(body: ConfigIn):
         if body.second_source not in SECOND_SOURCES:
             raise HTTPException(400, "Fuente de 1 s inválida")
         cfg.second_source = body.second_source
+    if body.use_cloud is not None:
+        cfg.use_cloud = body.use_cloud
     save_config(cfg)
     return get_config()
 
@@ -105,6 +108,7 @@ class SyncIn(BaseModel):
     start: str
     end: str
     kinds: list[str]
+    use_cloud: bool | None = None
 
 
 @router.post("/data/sync")
@@ -113,7 +117,12 @@ def start_sync(body: SyncIn):
     if not kinds:
         raise HTTPException(400, "Elige al menos un tipo de datos")
     try:
-        job = service().start_sync(body.symbol, kinds, _date(body.start, "start"), _date(body.end, "end"))
+        cfg = load_config()
+        use_cloud = cfg.use_cloud if body.use_cloud is None else body.use_cloud
+        job = service().start_sync(
+            body.symbol, kinds, _date(body.start, "start"), _date(body.end, "end"),
+            use_cloud=use_cloud, cloud_repo=cfg.cloud_repo,
+        )
     except RuntimeError as exc:
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:

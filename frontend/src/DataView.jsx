@@ -14,7 +14,7 @@ function Progress({ job, onAction }) {
   return (
     <section className="card">
       <div className="row space">
-        <h3>{job.kind_of_job === 'import' ? 'Importación de paquetes' : <>Descarga {fmtDay(job.start)} → {fmtDay(job.end)}</>} <span className={`badge ${job.state}`}>{job.state}</span></h3>
+        <h3>{job.kind_of_job === 'import' ? 'Importación de paquetes' : <>Descarga {fmtDay(job.start)} → {fmtDay(job.end)}</>} <span className={`badge ${job.state}`}>{job.state}</span>{job.phase && <span className="muted small"> · {job.phase}</span>}</h3>
         <div className="row gap">
           {job.state === 'descargando' && <button className="btn" onClick={() => onAction('pause')}>⏸ Pausar</button>}
           {job.state === 'pausado' && <button className="btn" onClick={() => onAction('resume')}>▶ Continuar</button>}
@@ -210,6 +210,7 @@ export default function DataView({ onDataChanged }) {
       <section className="card">
         <h3>Descargar / actualizar datos — {SYMBOL}</h3>
         <p className="muted small">El programa revisa lo que ya tienes y baja <b>solo lo que falta</b>, todo del mercado de <b>futuros</b>. Usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API. Todo queda guardado en tu PC y se puede usar sin internet.</p>
+        <p className="muted small">Primero baja los meses completos que ya están <b>preparados en la nube</b> (mucho más rápido, sobre todo las velas de 1 s) y después lo más reciente directo desde Binance. Se puede desactivar en «Configuración».</p>
         <div className="row gap wrap">
           <label>Desde <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} /></label>
           <label>Hasta <input type="date" value={end} min={start} max={todayIso()} onChange={(e) => setEnd(e.target.value)} /></label>
