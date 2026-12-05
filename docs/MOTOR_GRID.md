@@ -14,12 +14,11 @@ Este documento explica, regla por regla, qué hace el motor (`backend/backtester
 ## 2. El grid
 
 - **Niveles:** de *inferior* a *superior*, con *N* grids, se crean *N + 1* niveles. Con espaciado aritmético todos están a la misma distancia en precio; con geométrico, al mismo porcentaje. Cada nivel se redondea al tick (0,00001 en DOGE).
-- **Cantidad por orden:** inversión × apalancamiento ÷ (N × precio de arranque), redondeada hacia abajo a 1 DOGE. Todas las órdenes tienen la misma cantidad.
+- **Cantidad por orden:** como Binance: coeficiente × inversión × apalancamiento ÷ suma de los precios de todos los niveles. Se redondea hacia abajo a 1 DOGE. Todas las órdenes tienen la misma cantidad.
+  - Con coeficiente 0,8 coincide con la app de Binance. Ejemplo: neutral, 0,04–0,05, 2 grids geométrico, 0,35 USDT, 75x → 155 DOGE.
+  - En «Avanzado» se puede escribir la cantidad exacta que muestra Binance.
 - **Casillas:** entre cada par de niveles hay una casilla con una sola orden. Puede ser una compra en el nivel de abajo o una venta en el nivel de arriba. Cuando se llena la compra, se pone la venta un nivel arriba, y al revés.
-- **Al arrancar:**
-  - Las casillas por encima del precio quedan con su venta.
-  - Las de abajo quedan con su compra.
-  - La casilla donde está el precio queda con su compra.
+- **Al arrancar:** como Binance, el nivel **más cercano** al precio queda sin orden. Los de abajo tienen compras y los de arriba, ventas.
 - **Dirección:**
   - **Neutral:** empieza sin posición.
   - **Long:** compra a mercado (taker) lo que corresponde a las ventas de arriba.
@@ -54,12 +53,12 @@ La simulación se comprobó contra una versión «a la fuerza bruta» que maneja
 En cada vela se calcula el capital con el peor precio de marca de ese minuto: el mínimo si estás en long, el máximo si estás en short.
 
 - **Capital** = inversión + PnL realizado − comisiones + funding + PnL no realizado.
-- Si ese capital queda por debajo del margen de mantenimiento (0,5 % del valor de la posición por defecto), el bot se liquida y **se pierde toda la inversión**.
+- Si ese capital queda por debajo del margen de mantenimiento (0,65 % del valor de la posición por defecto; comprobado con la app de Binance para DOGE), el bot se liquida y **se pierde toda la inversión**.
 
 **Ojo: no es la liquidación de una orden normal.**
 - En un bot de grid, el margen es **toda la inversión**, y la posición no está completa al arrancar: crece a medida que el precio va en contra y se llenan las órdenes.
 - Por eso, con el mismo apalancamiento, el bot se liquida mucho más lejos. Ejemplo: grid long con 20x, 10 grids de 0,09 a 0,11, arrancando en 0,10 → liquidación estimada a −7,2 %. Una orden normal con 20x se liquida a −4,5 % aproximadamente.
-- Al armar el bot, el programa muestra la **liquidación estimada** como lo hace Binance: camina el precio en contra, nivel por nivel, sin rebotes. Esa estimación da exactamente el mismo precio que la simulación cuando el precio cae sin rebotar (`test_estimated_liquidation_matches_backtest`).
+- Al armar el bot, el programa muestra la **liquidación estimada** como lo hace Binance: camina el precio en contra, nivel por nivel, sin rebotes y sin contar comisiones. Con el ejemplo de arriba da 0,03799 (long) y 0,05192 (short), igual que la app (`test_matches_binance_screen`). Esa estimación da exactamente el mismo precio que la simulación cuando el precio cae sin rebotar (`test_estimated_liquidation_matches_backtest`).
 
 Binance usa niveles de margen de mantenimiento según el tamaño de la posición. Para posiciones grandes, ajusta el porcentaje en «Avanzado».
 

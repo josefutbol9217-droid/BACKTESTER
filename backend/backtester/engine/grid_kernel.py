@@ -4,6 +4,7 @@ Modelo (igual que el grid de futuros de Binance):
   - Niveles L0 < L1 < … < LN  →  N «casillas». La casilla i está entre Li y Li+1.
   - Cada casilla tiene una sola orden límite: o una COMPRA en Li (estado 0) o una VENTA en Li+1 (estado 1).
     Cuando se llena la compra, se pone la venta un nivel arriba, y al revés.
+  - Al arrancar, el nivel más cercano al precio queda sin orden (como Binance).
   - Las casillas por encima del precio siempre quedan en estado 1 y las de abajo en estado 0, así que
     el estado completo es un solo número: n1 = cuántas casillas (las de arriba) están en estado 1.
   - Posición = q·n1 − B. B = 0 en «long», q·n1_inicial en «neutral» y q·N en «short».
@@ -146,10 +147,15 @@ def _close_all(st, prm, t, price, kind, fills_t, fills_p, fills_q, fills_k, fill
 @njit(cache=_CACHE)
 def _start(st, prm, levels, lastside, t, price, fills_t, fills_p, fills_q, fills_k, fills_s, fills_r, nf):
     n = levels.shape[0] - 1
-    n1 = 0
-    for i in range(n):
-        if levels[i] >= price:
-            n1 += 1
+    # Como Binance: el nivel más cercano al precio queda sin orden; abajo compras, arriba ventas.
+    k = 0
+    best = abs(levels[0] - price)
+    for j in range(1, n + 1):
+        d = abs(levels[j] - price)
+        if d < best:
+            best = d
+            k = j
+    n1 = n - k  # casillas k..N-1 empiezan con su venta
     mode = int(prm[P_MODE])
     q = prm[P_Q]
     if mode == 0:

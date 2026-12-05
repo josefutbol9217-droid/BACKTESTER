@@ -96,7 +96,9 @@ function Editor({ cfg, set, estimate }) {
             </select>
           </Field>
           <Field label="Tick (mínimo cambio de precio)"><NumInput value={cfg.tick} onChange={f('tick')} /></Field>
-          <Field label="Margen de mantenimiento (%)" hint="Estimado. Se usa para calcular la liquidación."><NumInput value={cfg.mmr_pct} onChange={f('mmr_pct')} /></Field>
+          <Field label="Coeficiente de cantidad" hint="Binance: cantidad = coef × inversión × apalancamiento ÷ suma de los niveles. Con 0,8 coincide con la app."><NumInput value={cfg.qty_coef} onChange={f('qty_coef')} /></Field>
+          <Field label="Cantidad por orden fija (DOGE)" hint="Opcional: escribe la «Cant./orden» que muestra Binance para usarla exacta."><NumInput optional value={cfg.qty_override} step="1" onChange={f('qty_override')} /></Field>
+          <Field label="Margen de mantenimiento (%)" hint="0,65 % coincide con Binance para DOGE en posiciones chicas. Sube en posiciones grandes."><NumInput value={cfg.mmr_pct} onChange={f('mmr_pct')} /></Field>
           <Field label="Al final de la prueba">
             <select value={cfg.close_at_end ? '1' : '0'} onChange={(e) => f('close_at_end')(e.target.value === '1')}>
               <option value="1">Cerrar la posición a mercado</option>

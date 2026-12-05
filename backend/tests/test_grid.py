@@ -40,7 +40,8 @@ def reference(bars, levels, q, mode, maker, taker, cross, slip):
         if orders is None:
             p = o
             # casilla i: ('buy', Li) o ('sell', Li+1)
-            orders = [("sell", levels[i + 1]) if levels[i] >= p else ("buy", levels[i]) for i in range(n)]
+            k = int(np.argmin(np.abs(np.asarray(levels) - p)))  # el nivel más cercano queda sin orden
+            orders = [("sell", levels[i + 1]) if i >= k else ("buy", levels[i]) for i in range(n)]
             n1 = sum(1 for x in orders if x[0] == "sell")
             b = {0: q * n1, 1: 0.0, 2: q * n}[mode]
             target = q * n1 - b
@@ -299,7 +300,8 @@ def test_estimated_liquidation_matches_backtest(tmp_path):
     put(repo, "mark_1m", {k: v.copy() for k, v in bars.items()})
     for d in ("long", "neutral"):
         cfg = GridConfig(start="2024-01-01", end="2024-01-02", lower=0.09, upper=0.11, grids=10, direction=d,
-                         investment=8.5, leverage=20, slippage_pct=0, fill_mode="toque")
+                         investment=8.5, leverage=20, slippage_pct=0, fill_mode="toque",
+                         fee_maker_pct=0, fee_taker_pct=0)  # la estimación (como Binance) no cuenta comisiones
         est = grid_estimates(cfg, 0.1)["liquidation"]["down"]
         r = run_grid(repo, cfg)
         assert r["summary"]["liquidated"]
@@ -307,3 +309,21 @@ def test_estimated_liquidation_matches_backtest(tmp_path):
     # un grid con 20x se liquida mucho más lejos que una orden normal con 20x (≈ −4,5 %)
     cfg = GridConfig(lower=0.09, upper=0.11, grids=10, direction="long", investment=8.5, leverage=20)
     assert grid_estimates(cfg, 0.1)["liquidation"]["down"]["pct"] < -6
+
+
+def test_matches_binance_screen():
+    """Captura de la app de Binance (grid de futuros DOGEUSDT, 05/12/2026):
+    neutral, 0,04–0,05, 2 grids geométrico, 0,35 USDT, 75x, precio 0,04476 →
+    155 DOGE por orden, 11,76 % por grid, liquidación estimada 0,03799 (long) y 0,05192 (short)."""
+    from backtester.engine.grid import grid_estimates
+
+    cfg = GridConfig(lower=0.04, upper=0.05, grids=2, spacing="geometrica", direction="neutral",
+                     investment=0.35, leverage=75)
+    e = grid_estimates(cfg, 0.04476)
+    assert e["qty_per_grid"] == 155
+    assert round(e["profit_pct_min"], 2) == 11.76
+    assert round(e["liquidation"]["down"]["price"], 5) == 0.03799
+    assert round(e["liquidation"]["up"]["price"], 5) == 0.05192
+    # la cantidad exacta de Binance también se puede escribir a mano
+    cfg.qty_override = 200
+    assert grid_estimates(cfg, 0.04476)["qty_per_grid"] == 200

@@ -52,7 +52,11 @@ class GridConfig:
     fill_mode: str = "cruce"
     tick: float = 0.00001
     qty_step: float = 1.0
-    mmr_pct: float = 0.5  # margen de mantenimiento (estimado)
+    # Cantidad por orden, como Binance: coef × inversión × apalancamiento ÷ suma de los precios de los niveles.
+    # 0,8 reproduce la cantidad que muestra Binance; qty_override permite poner la cantidad exacta.
+    qty_coef: float = 0.8
+    qty_override: float | None = None
+    mmr_pct: float = 0.65  # margen de mantenimiento (DOGEUSDT, primer nivel; comprobado con Binance)
     close_at_end: bool = True
     notes: str = ""
     extra: dict = field(default_factory=dict)
@@ -60,6 +64,9 @@ class GridConfig:
     @classmethod
     def from_dict(cls, d: dict) -> GridConfig:
         known = {f.name for f in fields(cls)}
+        d = dict(d)
+        if "qty_coef" not in d and d.get("mmr_pct") == 0.5:
+            d["mmr_pct"] = 0.65  # bots guardados con v0.2.x: el 0,5 % era el valor por defecto anterior
         cfg = cls(**{k: v for k, v in d.items() if k in known})
         cfg.validate()
         return cfg
@@ -121,6 +128,10 @@ class GridConfig:
         num("slippage_pct", 0, 10)
         num("tick", 1e-12)
         num("qty_step", 0)
+        num("qty_coef", 0.01, 1)
+        num("qty_override", 0, allow_none=True)
+        if self.qty_override == 0:
+            self.qty_override = None
         num("mmr_pct", 0, 50)
         if self.fill_mode not in FILL_MODES:
             raise ValueError("Modo de llenado inválido")
@@ -196,16 +207,17 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
     caminando el precio hacia abajo (y hacia arriba) desde el arranque, nivel por nivel, sin rebotes.
     """
     n = levels.shape[0] - 1
-    n1 = int(np.sum(levels[:-1] >= p0))
+    k = int(np.argmin(np.abs(levels - p0)))  # el nivel más cercano queda sin orden
+    n1 = n - k
     b = {"neutral": q * n1, "long": 0.0, "short": q * n}[cfg.direction]
     pos0 = q * n1 - b
-    maker, taker, mmr = cfg.fee_maker_pct / 100, cfg.fee_taker_pct / 100, cfg.mmr_pct / 100
-    slip = cfg.slippage_pct / 100
-    entry = p0 * (1 + slip) if pos0 > 0 else p0 * (1 - slip)
+    mmr = cfg.mmr_pct / 100
+    # Igual que la pantalla de Binance: sin comisiones ni deslizamiento.
+    entry = p0
 
     def walk(down: bool):
         pos, avg, real = pos0, entry if pos0 else 0.0, 0.0
-        fees = abs(pos0) * entry * taker
+        fees = 0.0
         if down:
             fills = [float(levels[i]) for i in range(n - n1 - 1, -1, -1)]  # compras, de arriba hacia abajo
         else:
@@ -225,7 +237,6 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
             if nxt in (0.0, math.inf):
                 return None, pos
             d = q if down else -q  # se llena la orden del grid en nxt
-            fees += abs(d) * nxt * maker
             if pos == 0 or (pos > 0) == (d > 0):
                 avg = (avg * abs(pos) + nxt * abs(d)) / (abs(pos) + abs(d))
                 pos += d
@@ -246,10 +257,13 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
     return out
 
 
-def _qty(cfg: GridConfig, price: float) -> float:
-    q = cfg.investment * cfg.leverage / (cfg.grids * price)
+def _qty(cfg: GridConfig, price: float | None = None) -> float:
+    """Cantidad por orden (DOGE). No depende del precio de arranque: usa la suma de los niveles."""
+    if cfg.qty_override:
+        return float(cfg.qty_override)
+    q = cfg.qty_coef * cfg.investment * cfg.leverage / float(np.sum(cfg.levels()))
     if cfg.qty_step > 0:
-        q = math.floor(q / cfg.qty_step) * cfg.qty_step
+        q = math.floor(q / cfg.qty_step + 1e-9) * cfg.qty_step
     return q
 
 
