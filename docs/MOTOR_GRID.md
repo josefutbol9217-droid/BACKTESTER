@@ -56,6 +56,11 @@ En cada vela se calcula el capital con el peor precio de marca de ese minuto: el
 - **Capital** = inversión + PnL realizado − comisiones + funding + PnL no realizado.
 - Si ese capital queda por debajo del margen de mantenimiento (0,5 % del valor de la posición por defecto), el bot se liquida y **se pierde toda la inversión**.
 
+**Ojo: no es la liquidación de una orden normal.**
+- En un bot de grid, el margen es **toda la inversión**, y la posición no está completa al arrancar: crece a medida que el precio va en contra y se llenan las órdenes.
+- Por eso, con el mismo apalancamiento, el bot se liquida mucho más lejos. Ejemplo: grid long con 20x, 10 grids de 0,09 a 0,11, arrancando en 0,10 → liquidación estimada a −7,2 %. Una orden normal con 20x se liquida a −4,5 % aproximadamente.
+- Al armar el bot, el programa muestra la **liquidación estimada** como lo hace Binance: camina el precio en contra, nivel por nivel, sin rebotes. Esa estimación da exactamente el mismo precio que la simulación cuando el precio cae sin rebotar (`test_estimated_liquidation_matches_backtest`).
+
 Binance usa niveles de margen de mantenimiento según el tamaño de la posición. Para posiciones grandes, ajusta el porcentaje en «Avanzado».
 
 ## 7. Funding

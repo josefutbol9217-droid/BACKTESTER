@@ -284,3 +284,26 @@ def test_drawdown_uses_mark_not_last_price_wicks(tmp_path):
     s = r["summary"]
     assert not s["liquidated"]
     assert s["max_dd"] < 1000 and s["max_dd_pct"] < 100
+
+
+def test_estimated_liquidation_matches_backtest(tmp_path):
+    from backtester.engine.grid import grid_estimates
+
+    repo = Repo(tmp_path / "d")
+    n = 2000
+    c = np.linspace(0.1, 0.05, n)  # caída sin rebotes
+    o = np.concatenate([[0.1], c[:-1]])
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": np.maximum(o, c),
+            "low": np.minimum(o, c), "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    put(repo, "mark_1m", {k: v.copy() for k, v in bars.items()})
+    for d in ("long", "neutral"):
+        cfg = GridConfig(start="2024-01-01", end="2024-01-02", lower=0.09, upper=0.11, grids=10, direction=d,
+                         investment=8.5, leverage=20, slippage_pct=0, fill_mode="toque")
+        est = grid_estimates(cfg, 0.1)["liquidation"]["down"]
+        r = run_grid(repo, cfg)
+        assert r["summary"]["liquidated"]
+        assert r["summary"]["liquidation_price"] == pytest.approx(est["price"], rel=1e-9)
+    # un grid con 20x se liquida mucho más lejos que una orden normal con 20x (≈ −4,5 %)
+    cfg = GridConfig(lower=0.09, upper=0.11, grids=10, direction="long", investment=8.5, leverage=20)
+    assert grid_estimates(cfg, 0.1)["liquidation"]["down"]["pct"] < -6

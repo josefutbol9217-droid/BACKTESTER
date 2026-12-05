@@ -183,6 +183,66 @@ def grid_estimates(cfg: GridConfig, price: float | None = None) -> dict:
     p = price or (cfg.lower + cfg.upper) / 2
     q = _qty(cfg, p)
     out.update({"ref_price": p, "qty_per_grid": q, "notional_per_order": q * p})
+    if q > 0:
+        out["liquidation"] = estimate_liquidation(cfg, lv, q, p)
+    return out
+
+
+def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: float) -> dict:
+    """Precio de liquidación estimado de un bot de grid al crearlo (como el que muestra Binance).
+
+    No es la fórmula de una orden normal: el margen es TODA la inversión y la posición va
+    creciendo a medida que el precio va en contra y se llenan las órdenes del grid. Se calcula
+    caminando el precio hacia abajo (y hacia arriba) desde el arranque, nivel por nivel, sin rebotes.
+    """
+    n = levels.shape[0] - 1
+    n1 = int(np.sum(levels[:-1] >= p0))
+    b = {"neutral": q * n1, "long": 0.0, "short": q * n}[cfg.direction]
+    pos0 = q * n1 - b
+    maker, taker, mmr = cfg.fee_maker_pct / 100, cfg.fee_taker_pct / 100, cfg.mmr_pct / 100
+    slip = cfg.slippage_pct / 100
+    entry = p0 * (1 + slip) if pos0 > 0 else p0 * (1 - slip)
+
+    def walk(down: bool):
+        pos, avg, real = pos0, entry if pos0 else 0.0, 0.0
+        fees = abs(pos0) * entry * taker
+        if down:
+            fills = [float(levels[i]) for i in range(n - n1 - 1, -1, -1)]  # compras, de arriba hacia abajo
+        else:
+            fills = [float(levels[i]) for i in range(n - n1 + 1, n + 1)]  # ventas, de abajo hacia arriba
+        prev = p0
+        for nxt in fills + [0.0 if down else math.inf]:
+            m = cfg.investment + real - fees
+            if down and pos > 0:
+                lp = (pos * avg - m) / (pos * (1 - mmr))
+                if nxt <= lp <= prev:
+                    return lp, pos
+            elif not down and pos < 0:
+                s = -pos
+                lp = (m + s * avg) / (s * (1 + mmr))
+                if prev <= lp <= nxt:
+                    return lp, pos
+            if nxt in (0.0, math.inf):
+                return None, pos
+            d = q if down else -q  # se llena la orden del grid en nxt
+            fees += abs(d) * nxt * maker
+            if pos == 0 or (pos > 0) == (d > 0):
+                avg = (avg * abs(pos) + nxt * abs(d)) / (abs(pos) + abs(d))
+                pos += d
+            else:
+                real += min(abs(d), abs(pos)) * (nxt - avg) * (1 if pos > 0 else -1)
+                pos += d
+                if abs(pos) < 1e-12:
+                    pos, avg = 0.0, 0.0
+                elif (pos > 0) != (pos - d > 0):
+                    avg = nxt
+            prev = nxt
+        return None, pos
+
+    out = {}
+    for key, down in (("down", True), ("up", False)):
+        lp, pos = walk(down)
+        out[key] = None if lp is None else {"price": lp, "pct": (lp / p0 - 1) * 100, "position": pos}
     return out
 
 
@@ -520,6 +580,7 @@ def _build_result(cfg, levels, q, st, fills, eq, final_equity, coverage, mark_in
         "unrealized_end": unreal_end,
         "closed_at_end": bool(cfg.close_at_end and st[K.S_STOPPED] == 0),
         "qty_per_grid": q,
+        "est_liquidation": estimate_liquidation(cfg, levels, q, start_p) if q > 0 and start_p else None,
         "stop_reason": STOP_REASONS[int(st[K.S_STOPPED])],
         "liquidated": int(st[K.S_STOPPED]) == 3,
         "liquidation_price": None if math.isnan(st[K.S_LIQ_P]) else float(st[K.S_LIQ_P]),
