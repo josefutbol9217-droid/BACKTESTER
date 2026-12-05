@@ -195,7 +195,7 @@ def _qty(cfg: GridConfig, price: float) -> float:
 
 # --- carga de datos -------------------------------------------------------------------------
 class MonthData:
-    __slots__ = ("t", "o", "h", "l", "c", "n1s", "n1m", "d1s", "d1m", "mt", "mh", "ml", "mo")
+    __slots__ = ("t", "o", "h", "l", "c", "n1s", "n1m", "d1s", "d1m", "mt", "mh", "ml", "mo", "no_mark_days")
 
 
 def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) -> MonthData | None:
@@ -250,6 +250,8 @@ def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) 
     else:
         md.mt = np.zeros(0, np.int64)
         md.mh = md.ml = md.mo = np.zeros(0, np.float64)
+    bar_days = np.unique(_day_index(md.t))
+    md.no_mark_days = bar_days[~np.isin(bar_days, np.unique(_day_index(md.mt)))].tolist()
     return md
 
 
@@ -290,6 +292,10 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
     cfg.validate()
     symbol = cfg.symbol
     start_ms, end_ms = cfg.start_ms(), cfg.end_ms()
+    now_ms = int(time.time() * 1000)
+    end_ms = min(end_ms, (now_ms // DAY_MS + 1) * DAY_MS)  # nada después de hoy
+    if end_ms <= start_ms:
+        raise ValueError("La fecha de inicio está en el futuro")
     months = _months(start_ms, end_ms)
     levels = cfg.levels()
 
@@ -338,6 +344,7 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
     days_no_data: list[str] = []
     last_t = last_c = None
     has_mark_any = False
+    no_mark_days: list[int] = []
 
     for mi, month in enumerate(months):
         if cancelled and cancelled():
@@ -353,6 +360,7 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
         days_1s += md.d1s
         days_1m += md.d1m
         has_mark_any = has_mark_any or md.mt.shape[0] > 0
+        no_mark_days.extend(md.no_mark_days)
         # precio de marca en cada funding de este mes
         if ft.shape[0] and md.mt.shape[0]:
             m0, m1 = month_bounds_ms(month)
@@ -406,9 +414,23 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
     if st[K.S_STOPPED] == 3:
         final_equity = 0.0
 
-    return _build_result(cfg, levels, q, st, fills, eq, final_equity, (bars_1s, bars_1m, days_1s, days_1m), has_mark_any,
+    return _build_result(cfg, levels, q, st, fills, eq, final_equity, (bars_1s, bars_1m, days_1s, days_1m), (has_mark_any, no_mark_days),
                          pos_before_close, avg_before_close, unreal_end, last_t, last_c, days_no_data,
                          time.perf_counter() - t_start)
+
+
+def _day_ranges(days: list[int], limit: int = 4) -> str:
+    """[19700, 19701, 19705] → «01/12/2023–02/12/2023, 06/12/2023»."""
+    days = sorted(set(days))
+    rng: list[list[int]] = []
+    for d in days:
+        if rng and d == rng[-1][1] + 1:
+            rng[-1][1] = d
+        else:
+            rng.append([d, d])
+    fmt = lambda d: datetime.fromtimestamp(d * 86400, timezone.utc).strftime("%d/%m/%Y")  # noqa: E731
+    txt = ", ".join(fmt(a) if a == b else f"{fmt(a)}–{fmt(b)}" for a, b in rng[:limit])
+    return txt + (f" y {len(rng) - limit} tramo(s) más" if len(rng) > limit else "")
 
 
 def _concat(parts, ncols):
@@ -417,9 +439,10 @@ def _concat(parts, ncols):
     return [np.concatenate([p[k] for p in parts]) for k in range(ncols)]
 
 
-def _build_result(cfg, levels, q, st, fills, eq, final_equity, coverage, has_mark_any,
+def _build_result(cfg, levels, q, st, fills, eq, final_equity, coverage, mark_info,
                   pos_end, avg_end, unreal_end, last_t, last_c, months_no_data, elapsed):
     bars_1s, bars_1m, days_1s, days_1m = coverage
+    has_mark_any, no_mark_days = mark_info
     inv = cfg.investment
     pnl = final_equity - inv
     start_t = float(st[K.S_START_T])
@@ -441,8 +464,17 @@ def _build_result(cfg, levels, q, st, fills, eq, final_equity, coverage, has_mar
         warnings.append("Todo el recorrido se simuló con velas de 1 m: descarga las velas de 1 s para más precisión.")
     if st[K.S_MARK_EST] > 0 and not has_mark_any:
         warnings.append("No hay velas de precio de marca: la liquidación se estimó con el último precio.")
+    elif no_mark_days:
+        warnings.append(
+            f"Faltan las velas de precio de marca de {len(no_mark_days)} día(s) ({_day_ranges(no_mark_days)}): "
+            "ahí la liquidación se estimó con el último precio. Descárgalas en «Datos» (Precio de marca 1m)."
+        )
     elif st[K.S_MARK_EST] > 0:
-        warnings.append("En algunos minutos faltó el precio de marca: ahí la liquidación se estimó con el último precio.")
+        share = st[K.S_MARK_EST] / max(total_bars, 1) * 100
+        warnings.append(
+            f"En algunos minutos sueltos Binance no publicó el precio de marca ({share:.2f} % de las velas): "
+            "ahí la liquidación se estimó con el último precio."
+        )
     if months_no_data:
         warnings.append(f"Meses sin datos: {', '.join(months_no_data)}.")
     if not (levels[0] <= start_p <= levels[-1]):

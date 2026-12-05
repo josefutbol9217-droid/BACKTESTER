@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON, sendJSON } from './api.js'
-import { fmtDur } from './format.js'
+import { fmtDur, todayIso } from './format.js'
 import { EquityCharts, PriceWithGrid } from './ResultCharts.jsx'
 
 const usd = (v, d = 2) => (v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }))
@@ -33,8 +33,8 @@ function Editor({ cfg, set, estimate }) {
     <div className="editor">
       <div className="form-grid">
         <Field label="Nombre del bot"><input type="text" value={cfg.name} onChange={(e) => f('name')(e.target.value)} /></Field>
-        <Field label="Desde (UTC)"><input type="date" value={cfg.start} onChange={(e) => f('start')(e.target.value)} /></Field>
-        <Field label="Hasta (incluido)"><input type="date" value={cfg.end} onChange={(e) => f('end')(e.target.value)} /></Field>
+        <Field label="Desde (UTC)"><input type="date" value={cfg.start} max={todayIso()} onChange={(e) => f('start')(e.target.value)} /></Field>
+        <Field label="Hasta (incluido)"><input type="date" value={cfg.end} max={todayIso()} onChange={(e) => f('end')(e.target.value)} /></Field>
       </div>
 
       <h4>Grid</h4>

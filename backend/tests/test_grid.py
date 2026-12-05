@@ -250,3 +250,16 @@ def test_geometric_levels():
     lv = GridConfig(lower=0.05, upper=0.2, grids=4, spacing="geometrica").levels()
     r = lv[1:] / lv[:-1]
     assert np.allclose(r, r[0], rtol=1e-3) and lv[0] == 0.05 and lv[-1] == 0.2
+
+
+def test_future_months_and_missing_mark_days(tmp_path):
+    repo = Repo(tmp_path / "d")
+    bars = walk(2 * 1440, seed=5)
+    put(repo, "klines_1m", bars)
+    # precio de marca solo para el 1 de enero
+    put(repo, "mark_1m", {k: v[:1440].copy() for k, v in bars.items()})
+    cfg = GridConfig(start="2024-01-01", end="2099-12-31", lower=0.08, upper=0.12, grids=20)
+    r = run_grid(repo, cfg)
+    w = " ".join(r["warnings"])
+    assert "2099" not in w and "Meses sin datos" in w  # solo hasta hoy (los meses vacíos de 2024 en adelante sí)
+    assert "1 día(s) (02/01/2024)" in w
