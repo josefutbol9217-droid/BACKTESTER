@@ -40,6 +40,23 @@ Cada paquete se verifica (SHA-256) antes de importarlo. Para eso el repositorio 
 
 Para pedir otro rango, cambia `datos/solicitud.json` (o ejecuta el workflow a mano desde **Actions**).
 
+## Uso: bots de grid
+
+En la pestaña **Bots de grid**:
+1. Pulsa **＋ Nuevo bot de grid** y define:
+   - las fechas;
+   - el rango (precio inferior y superior), la cantidad de grids y el espaciado;
+   - la dirección (neutral, long o short);
+   - la inversión y el apalancamiento.
+2. Opcional: precio de activación y topes para detenerse. En **Avanzado** están las comisiones, la regla de llenado y el margen de mantenimiento.
+3. Pulsa **▶ Guardar y probar**. Verás:
+   - el resumen (rentable o no, ganancia del grid, comisiones, funding, drawdown, liquidación);
+   - la curva de capital y la de drawdown;
+   - el precio con los niveles del grid;
+   - la lista de todas las operaciones, exportable a CSV.
+
+Los bots se guardan en `%APPDATA%\Backtester\bots` y se pueden editar, duplicar y volver a probar. Las reglas exactas de la simulación están en [`docs/MOTOR_GRID.md`](docs/MOTOR_GRID.md).
+
 La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
 ## Desarrollo
@@ -104,6 +121,7 @@ El proceso:
 
 ```
 backend/backtester/        paquete Python: API, lanzador
+backend/backtester/engine/ motor de backtest (bot de grid)
 backend/backtester/data/   gestor de datos: descarga, verificación, almacenamiento binario, índice, resampling
 backend/backtester/tools/  herramientas (validación del resampling)
 backend/tests/        pruebas automáticas (pytest)

@@ -1,0 +1,252 @@
+import math
+from datetime import date
+
+import numpy as np
+import pytest
+
+from backtester.data.datasets import DATASETS
+from backtester.data.repo import Repo
+from backtester.engine.grid import GridConfig, fills_rows, run_grid
+
+SYM = "DOGEUSDT"
+T0 = 1704067200000  # 2024-01-01 UTC
+
+
+def walk(n, seed, start=0.1, vol=0.0015, step_ms=60_000, t0=T0):
+    """Precio que oscila alrededor de start (seno + ruido), para que el grid opere mucho."""
+    rng = np.random.default_rng(seed)
+    k = np.arange(n)
+    c = start * np.exp(0.08 * np.sin(k / 97.0) + np.cumsum(rng.normal(0, vol, n)) * 0.3)
+    o = np.concatenate([[start], c[:-1]]) * (1 + rng.normal(0, vol / 4, n))
+    h = np.maximum(o, c) * (1 + np.abs(rng.normal(0, vol / 2, n)))
+    lo = np.minimum(o, c) * (1 - np.abs(rng.normal(0, vol / 2, n)))
+    t = t0 + np.arange(n, dtype=np.int64) * step_ms
+    return {"time": t, "open": o, "high": h, "low": lo, "close": c, "volume": np.ones(n)}
+
+
+def put(repo, kind, cols):
+    month = "2024-01"
+    repo.store.write_month("um", SYM, kind, month, cols)
+
+
+def reference(bars, levels, q, mode, maker, taker, cross, slip):
+    """Simulación orden por orden (sin el atajo de n1) para comparar."""
+    n = len(levels) - 1
+    fills = []
+    orders = None
+    pos = 0.0
+    prev = None
+    for t, o, h, lo, c in bars:
+        if orders is None:
+            p = o
+            # casilla i: ('buy', Li) o ('sell', Li+1)
+            orders = [("sell", levels[i + 1]) if levels[i] >= p else ("buy", levels[i]) for i in range(n)]
+            n1 = sum(1 for x in orders if x[0] == "sell")
+            b = {0: q * n1, 1: 0.0, 2: q * n}[mode]
+            target = q * n1 - b
+            if target:
+                px = p * (1 + slip) if target > 0 else p * (1 - slip)
+                fills.append((t, round(px, 10), target))
+            prev = o
+        path = [prev, o] + ([h, lo] if h - o <= o - lo else [lo, h]) + [c]
+        for a, bb in zip(path[:-1], path[1:]):
+            if bb > a:
+                while True:
+                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side == "sell" and px <= bb - cross]
+                    if not cands:
+                        break
+                    px, i = min(cands)
+                    fills.append((t, round(px, 10), -q))
+                    orders[i] = ("buy", levels[i])
+            elif bb < a:
+                while True:
+                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side == "buy" and px >= bb + cross]
+                    if not cands:
+                        break
+                    px, i = max(cands)
+                    fills.append((t, round(px, 10), q))
+                    orders[i] = ("sell", levels[i + 1])
+        prev = c
+    return fills
+
+
+@pytest.mark.parametrize("direction,mode", [("neutral", 0), ("long", 1), ("short", 2)])
+@pytest.mark.parametrize("fill_mode", ["cruce", "toque"])
+def test_matches_order_by_order_reference(tmp_path, direction, mode, fill_mode):
+    repo = Repo(tmp_path / "d")
+    bars = walk(3000, seed=mode + 7)
+    put(repo, "klines_1m", bars)
+    cfg = GridConfig(start="2024-01-01", end="2024-01-31", lower=0.085, upper=0.115, grids=17,
+                     direction=direction, investment=500, leverage=2, fill_mode=fill_mode, close_at_end=False,
+                     fee_maker_pct=0.02, fee_taker_pct=0.05, slippage_pct=0.0, mmr_pct=0.0)
+    r = run_grid(repo, cfg)
+    q = r["summary"]["qty_per_grid"]
+    rows = list(fills_rows(r["_fills"]))
+    got = [(row["time"] * 1000, round(row["price"], 10), row["qty"] if row["side"] == "compra" else -row["qty"]) for row in rows]
+    lv = np.array(r["levels"])
+    cross = cfg.tick if fill_mode == "cruce" else 0.0
+    ref = reference(zip(bars["time"], bars["open"], bars["high"], bars["low"], bars["close"]), lv, q, mode,
+                    0.0002, 0.0005, cross, 0.0)
+    assert len(got) > 50
+    assert got == ref
+
+    # contabilidad: capital final = inversión + realizado − comisiones + funding + no realizado
+    s = r["summary"]
+    assert math.isclose(sum(row["realized"] for row in rows), s["realized"], abs_tol=1e-6)
+    fees = sum(row["value"] * (0.0002 if row["kind"] == "grid" else 0.0005) for row in rows)
+    assert math.isclose(fees, s["fees"], rel_tol=1e-9)
+    last_c = bars["close"][-1]
+    expect = 500 + s["realized"] - s["fees"] + s["funding"] + s["position_end"] * (last_c - s["avg_price_end"])
+    assert math.isclose(s["final"], expect, rel_tol=1e-9)
+    # posición = q·n1 − B: nunca pasa del grid completo
+    assert s["max_position"] <= q * cfg.grids + 1e-9
+
+
+def test_cycle_profit_and_close_at_end(tmp_path):
+    repo = Repo(tmp_path / "d")
+    # el precio sube y baja entre 0.1 y 0.11 varias veces
+    seq = [0.1, 0.11] * 5 + [0.1]
+    n = len(seq)
+    c = np.array(seq)
+    o = np.concatenate([[0.1], c[:-1]])
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": np.maximum(o, c),
+            "low": np.minimum(o, c), "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.099, upper=0.111, grids=12,
+                     direction="neutral", investment=1000, leverage=1, fill_mode="toque",
+                     fee_maker_pct=0, fee_taker_pct=0, slippage_pct=0)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    q = s["qty_per_grid"]
+    # 1 grid = 0.001; 10 niveles cruzados por cada viaje de ida y vuelta, 5 viajes
+    assert s["cycles"] == 50
+    assert math.isclose(s["grid_profit"], 50 * q * 0.001, rel_tol=1e-9)
+    assert s["position_end"] == 0  # terminó donde empezó
+    assert math.isclose(s["final"], 1000 + s["grid_profit"], rel_tol=1e-9)
+
+
+def test_funding_sign_long_pays(tmp_path):
+    repo = Repo(tmp_path / "d")
+    n = 1440
+    c = np.full(n, 0.1)
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": c, "high": c, "low": c, "close": c,
+            "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    put(repo, "funding", {"time": np.array([T0 + 8 * 3600_000, T0 + 16 * 3600_000], dtype=np.int64),
+                          "rate": np.array([0.0001, 0.0001])})
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.05, upper=0.2, grids=10, direction="long",
+                     investment=1000, leverage=2, fee_maker_pct=0, fee_taker_pct=0, slippage_pct=0, close_at_end=False)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    pos = s["position_end"]
+    assert pos > 0
+    assert math.isclose(s["funding"], -2 * pos * 0.1 * 0.0001, rel_tol=1e-9)
+
+
+def test_liquidation_with_mark_price(tmp_path):
+    repo = Repo(tmp_path / "d")
+    n = 600
+    c = np.linspace(0.1, 0.03, n)  # caída fuerte por debajo del grid
+    o = np.concatenate([[0.1], c[:-1]])
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": np.maximum(o, c),
+            "low": np.minimum(o, c), "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    put(repo, "mark_1m", {k: v.copy() for k, v in bars.items()})
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.08, upper=0.12, grids=20, direction="long",
+                     investment=100, leverage=10, mmr_pct=0.5)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    assert s["liquidated"] and s["final"] == 0 and s["stop_reason"] == "LIQUIDADO"
+    assert s["mark_estimated_bars"] == 0
+    lp = s["liquidation_price"]
+    assert 0.03 < lp < 0.1
+    # en el precio de liquidación, el capital es igual al margen de mantenimiento
+    rows = list(fills_rows(r["_fills"]))
+    liq = rows[-1]
+    assert liq["kind"] == "liquidacion" and liq["price"] == lp
+    before = rows[:-1]
+    pos = sum(x["qty"] if x["side"] == "compra" else -x["qty"] for x in before)
+    real = sum(x["realized"] for x in before)
+    fees = sum(x["value"] * (0.0002 if x["kind"] == "grid" else 0.0005) for x in before)
+    cost = sum((x["qty"] if x["side"] == "compra" else -x["qty"]) * x["price"] for x in before)
+    eq = 100 + (pos * lp - cost) - fees  # capital si se cerrara todo en lp
+    assert math.isclose(eq, 0.005 * pos * lp, rel_tol=1e-6)
+    assert r["equity"]["equity"][-1] == 0
+    assert not any("precio de marca" in w for w in r["warnings"])
+
+
+def test_stop_low_closes_everything(tmp_path):
+    repo = Repo(tmp_path / "d")
+    n = 300
+    c = np.linspace(0.1, 0.07, n)
+    o = np.concatenate([[0.1], c[:-1]])
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": np.maximum(o, c),
+            "low": np.minimum(o, c), "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.09, upper=0.11, grids=10, direction="long",
+                     investment=1000, leverage=1, stop_low=0.085, slippage_pct=0.1)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    rows = list(fills_rows(r["_fills"]))
+    assert rows[-1]["kind"] == "tope" and math.isclose(rows[-1]["price"], 0.085 * 0.999)
+    assert s["stop_reason"].startswith("Se detuvo") and s["position_end"] == 0
+    # después del tope ya no hay más operaciones
+    assert rows[-1]["time"] == max(row["time"] for row in rows)
+
+
+def test_trigger_price_waits(tmp_path):
+    repo = Repo(tmp_path / "d")
+    n = 200
+    c = np.concatenate([np.linspace(0.12, 0.101, 100), np.linspace(0.1, 0.095, 100)])
+    o = np.concatenate([[0.12], c[:-1]])
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": np.maximum(o, c),
+            "low": np.minimum(o, c), "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.09, upper=0.11, grids=10, direction="neutral",
+                     investment=1000, leverage=1, trigger_price=0.1005)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    assert T0 + 98 * 60_000 <= s["start_time"] * 1000 <= T0 + 100 * 60_000
+    assert math.isclose(s["start_price"], 0.1005)
+    cfg.trigger_price = 0.05
+    with pytest.raises(ValueError, match="activación"):
+        run_grid(repo, cfg)
+
+
+def test_one_second_bars_replace_minutes(tmp_path):
+    repo = Repo(tmp_path / "d")
+    m = walk(2 * 1440, seed=3)
+    put(repo, "klines_1m", m)
+    # velas de 1 s solo para el 2 de enero
+    s1 = walk(86400, seed=4, start=float(m["close"][1439]), vol=0.0002, step_ms=1000, t0=T0 + 86_400_000)
+    put(repo, "trades_1s", s1)
+    repo.index.set_days(DATASETS["trades_1s"].key(SYM), ["2024-01-02"], "ok", "prueba")
+    cfg = GridConfig(start="2024-01-01", end="2024-01-02", lower=0.08, upper=0.12, grids=20)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    assert s["bars_1s"] == 86400 and s["bars_1m"] == 1440
+    assert s["days_1s"] == 1 and s["days_1m"] == 1
+    assert any("1 de 2 días" in w for w in r["warnings"])
+
+
+def test_validation_messages():
+    with pytest.raises(ValueError, match="superior"):
+        GridConfig(lower=0.2, upper=0.1).validate()
+    with pytest.raises(ValueError, match="grids"):
+        GridConfig(grids=1).validate()
+    with pytest.raises(ValueError, match="angosto"):
+        GridConfig(lower=0.1, upper=0.1001, grids=100).levels()
+    with pytest.raises(ValueError, match="No hay velas"):
+        run_grid(Repo_tmp(), GridConfig(start="2019-01-01", end="2019-01-02"))
+
+
+def Repo_tmp():
+    import tempfile
+
+    return Repo(tempfile.mkdtemp())
+
+
+def test_geometric_levels():
+    lv = GridConfig(lower=0.05, upper=0.2, grids=4, spacing="geometrica").levels()
+    r = lv[1:] / lv[:-1]
+    assert np.allclose(r, r[0], rtol=1e-3) and lv[0] == 0.05 and lv[-1] == 0.2

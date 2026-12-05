@@ -81,6 +81,8 @@ Por defecto, los datos se guardan en `Documentos\Backtester\data\{mercado}\{sím
 - Tests de los indicadores contra valores de referencia de TradingView (RSI con suavizado de Wilder, BB con desviación estándar poblacional, ATR/ADX con RMA, etc.).
 
 ### Fase 3 — Motor de backtest + resultados
+- **Bot de grid de futuros (hecho en v0.2.0):** neutral/long/short, aritmético/geométrico, activación, topes, liquidación con precio de marca, funding, recorrido con velas de 1 s; constructor y resultados en la pestaña «Bots de grid». Reglas en `docs/MOTOR_GRID.md`. El modo manual (fase 4) y el de código (fase 5) también podrán crear bots de grid.
+- Pendiente para las estrategias por señales (llegan con la fase 4):
 - Señal al cierre de la vela y ejecución en la apertura de la siguiente. **Tests de no-lookahead:** modificar datos futuros no debe cambiar ninguna operación pasada.
 - SL/TP dentro de la vela; si se tocan los dos, se resuelve con las velas de 1s. Si no hay 1s, se aplica la regla conservadora (SL primero) y se marca la operación.
 - Comisiones maker/taker, slippage, apalancamiento, tamaño de posición (% / USDT / DOGE), funding cada 8 h y liquidación aproximada (con precio de marca si existe; si no, con el último precio y la etiqueta «estimación»).

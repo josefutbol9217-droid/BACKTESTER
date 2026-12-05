@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .api_data import router as data_router
+from .api_backtest import router as backtest_router, shutdown_backtest
 from .api_data import shutdown_service
 from .config import load_config
 from .paths import app_state_dir, frontend_dist
@@ -28,6 +29,27 @@ class AppState:
         self.mode_reason: str | None = None
         self.last_heartbeat: float | None = None
         self.lock = threading.Lock()
+
+
+def _grid_selftest() -> bool:
+    """Compila y ejecuta el núcleo del bot de grid con un recorrido de precio conocido."""
+    from .engine import grid_kernel as K
+
+    n = 40
+    c = 0.1 + 0.01 * np.sin(np.arange(n) / 3.0)
+    o = np.concatenate([[0.1], c[:-1]])
+    t = np.arange(n, dtype=np.int64) * 60_000
+    prm = np.zeros(K.P_SIZE)
+    prm[K.P_Q], prm[K.P_MARGIN], prm[K.P_END_T] = 100.0, 1000.0, 1e18
+    prm[K.P_TRIGGER] = prm[K.P_STOP_LO] = prm[K.P_STOP_HI] = np.nan
+    st = K.new_state()
+    levels = np.linspace(0.09, 0.11, 11)
+    fb = [np.zeros(1000), np.zeros(1000), np.zeros(1000), np.zeros(1000, np.int8), np.zeros(1000, np.int32), np.zeros(1000)]
+    eb = [np.zeros(100) for _ in range(5)]
+    e64, ef = np.zeros(0, np.int64), np.zeros(0)
+    i, nf, _ = K.run_chunk(t, o, np.maximum(o, c), np.minimum(o, c), c, e64, ef, ef, e64, ef, ef,
+                           levels, prm, st, np.zeros(10, np.int8), *fb, *eb, 0)
+    return i == n and nf > 10 and st[K.S_CYCLES] > 0
 
 
 def _numba_selftest() -> dict:
@@ -90,6 +112,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app = FastAPI(title="Backtester", version=__version__)
     app.state.bt = state
     app.include_router(data_router)
+    app.include_router(backtest_router)
+    app.add_event_handler("shutdown", shutdown_backtest)
     app.add_event_handler("shutdown", shutdown_service)
 
     @app.get("/api/health")
@@ -133,7 +157,8 @@ def create_app(state: AppState | None = None) -> FastAPI:
         p = 0.1 + np.sin(t / 1e5)
         sec = trades_to_seconds(t, p, np.ones_like(p))
         m1 = resample(sec, 60_000)
-        return {"ok": int(sec["time"].shape[0]) == 600 and int(m1["time"].shape[0]) == 10}
+        ok_data = int(sec["time"].shape[0]) == 600 and int(m1["time"].shape[0]) == 10
+        return {"ok": bool(ok_data and _grid_selftest())}
 
     @app.get("/api/demo/candles")
     def candles(n: int = 3000):

@@ -1,0 +1,80 @@
+# Cómo simula el programa un bot de grid de futuros
+
+Este documento explica, regla por regla, qué hace el motor (`backend/backtester/engine/`). Sirve para saber qué tan cerca está el resultado de lo que haría Binance.
+
+## 1. Qué precio usa cada cosa
+
+| Qué pasa | Precio | Datos |
+|---|---|---|
+| Se llena una orden del grid (límite) | **Último precio** (operaciones reales) | Velas de 1 s hechas con aggTrades. En los días sin 1 s, velas de 1 m |
+| Liquidación | **Precio de marca** | Velas de marca de 1 m. Si faltan, el último precio y la etiqueta «estimación» |
+| Pago de funding | Posición × **precio de marca** × tasa | Tasa de funding + vela de marca de ese minuto |
+| Topes «detener si baja / sube a» | Tú eliges: último precio o precio de marca | — |
+
+## 2. El grid
+
+- **Niveles:** de *inferior* a *superior*, con *N* grids, se crean *N + 1* niveles. Con espaciado aritmético todos están a la misma distancia en precio; con geométrico, al mismo porcentaje. Cada nivel se redondea al tick (0,00001 en DOGE).
+- **Cantidad por orden:** inversión × apalancamiento ÷ (N × precio de arranque), redondeada hacia abajo a 1 DOGE. Todas las órdenes tienen la misma cantidad.
+- **Casillas:** entre cada par de niveles hay una casilla con una sola orden. Puede ser una compra en el nivel de abajo o una venta en el nivel de arriba. Cuando se llena la compra, se pone la venta un nivel arriba, y al revés.
+- **Al arrancar:**
+  - Las casillas por encima del precio quedan con su venta.
+  - Las de abajo quedan con su compra.
+  - La casilla donde está el precio queda con su compra.
+- **Dirección:**
+  - **Neutral:** empieza sin posición.
+  - **Long:** compra a mercado (taker) lo que corresponde a las ventas de arriba.
+  - **Short:** vende a mercado lo que corresponde a las compras de abajo.
+
+## 3. Cuándo se llena una orden
+
+- **Conservador (por defecto):** el precio tiene que pasar el nivel al menos 1 tick. Tocarlo justo no basta, porque en la realidad puede haber otras órdenes antes que la tuya en la fila.
+- **Optimista:** basta con tocar el nivel.
+- La orden se llena **al precio del nivel** y paga **comisión maker**. Aunque el precio salte por encima del nivel, una orden límite que ya estaba en el libro se ejecuta a su propio precio.
+
+## 4. Recorrido del precio dentro de cada vela
+
+Una vela solo dice apertura, máximo, mínimo y cierre, no el orden en que ocurrieron. El motor recorre:
+
+cierre anterior → apertura → el extremo más cercano a la apertura → el otro extremo → cierre
+
+Es la misma regla que usa TradingView. El tramo «cierre anterior → apertura» importa: si entre dos velas el precio saltó, las órdenes que estaban en medio se llenan.
+
+Con **velas de 1 s** la duda del orden casi desaparece. Con velas de 1 m puede haber diferencias en minutos muy movidos, y por eso el resultado avisa cuántos días se simularon con 1 m.
+
+La simulación se comprobó contra una versión «a la fuerza bruta» que maneja cada orden por separado: dan exactamente las mismas operaciones (`backend/tests/test_grid.py`).
+
+## 5. Topes, activación y final
+
+- **Precio de activación:** el bot no hace nada hasta que el precio toca ese valor. Arranca ahí.
+- **Detener si baja a / sube a:** cierra toda la posición a mercado (comisión taker y deslizamiento) y el bot se detiene. Si el precio saltó más allá del tope, se cierra al precio del salto.
+- **Final de la prueba:** por defecto la posición se cierra a mercado. También puede dejarse abierta y contarse como no realizada.
+
+## 6. Liquidación (estimada)
+
+En cada vela se calcula el capital con el peor precio de marca de ese minuto: el mínimo si estás en long, el máximo si estás en short.
+
+- **Capital** = inversión + PnL realizado − comisiones + funding + PnL no realizado.
+- Si ese capital queda por debajo del margen de mantenimiento (0,5 % del valor de la posición por defecto), el bot se liquida y **se pierde toda la inversión**.
+
+Binance usa niveles de margen de mantenimiento según el tamaño de la posición. Para posiciones grandes, ajusta el porcentaje en «Avanzado».
+
+## 7. Funding
+
+En cada hora de funding (normalmente cada 8 h) se aplica:
+
+pago = − posición × precio de marca × tasa
+
+Con tasa positiva, los long pagan y los short cobran.
+
+## 8. Resultados
+
+- **Ganancia del grid:** cantidad × distancia entre niveles por cada ciclo completo de una casilla (compra y venta, o venta y compra). Es bruta: las comisiones se muestran aparte.
+- **PnL realizado:** se calcula con precio medio, como lo muestra Binance.
+- **Drawdown:** caída desde el máximo de capital anterior. Usa el peor precio de cada vela.
+- **Curva de capital:** un punto por hora (o menos, si la prueba es muy larga).
+
+## 9. Lo que no se simula
+
+- La posición en la fila del libro de órdenes, más allá de la regla de «pasar 1 tick».
+- Las órdenes rechazadas por Binance (por ejemplo, por debajo del mínimo de 5 USDT). El programa avisa si tus órdenes son más chicas.
+- Los cambios de niveles de margen o de comisiones a lo largo del tiempo.

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import Chart from './Chart.jsx'
+import BotsView from './BotsView.jsx'
 import DataView from './DataView.jsx'
 import SettingsView from './SettingsView.jsx'
 import { getJSON, startHeartbeat } from './api.js'
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1D']
-const TABS = [['chart', 'Gráfico'], ['data', 'Datos'], ['settings', 'Configuración']]
+const TABS = [['chart', 'Gráfico'], ['bots', 'Bots de grid'], ['data', 'Datos'], ['settings', 'Configuración']]
 
 function chromeVersion() {
   const m = navigator.userAgent.match(/Chrom(?:e|ium)\/([\d.]+)/)
@@ -95,6 +96,7 @@ export default function App() {
       </header>
       <main className="main">
         {tab === 'chart' && <ChartView tf={tf} version={version} goData={() => setTab('data')} />}
+        {tab === 'bots' && <BotsView />}
         {tab === 'data' && <DataView onDataChanged={bump} />}
         {tab === 'settings' && <SettingsView diag={diag} onSaved={bump} />}
         {showDiag && <Diagnostics diag={diag} onClose={() => setShowDiag(false)} />}

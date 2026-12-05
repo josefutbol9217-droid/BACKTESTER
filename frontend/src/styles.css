@@ -71,3 +71,32 @@ label input[type=date] { margin-left: 6px; }
   background: rgba(30, 34, 45, 0.96); border: 1px solid var(--border); border-radius: 6px; padding: 8px 14px; }
 .diag { left: auto; right: 12px; }
 a { color: inherit; }
+
+.neg { color: var(--down); }
+input[type=number], select { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px;
+  padding: 5px 8px; font: inherit; color-scheme: dark; width: 100%; }
+.bots { position: absolute; inset: 0; display: flex; }
+.bot-list { width: 220px; flex: none; border-right: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+.bot-list .btn.primary { margin-bottom: 8px; }
+.bot-item { display: flex; justify-content: space-between; gap: 6px; text-align: left; padding: 6px 8px; }
+.bot-item.active { background: var(--panel); border-color: var(--border); }
+.bot-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-main { position: relative; flex: 1; }
+.editor h4 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > span { color: var(--muted); font-size: 12px; }
+.field input[type=text], .field input[type=date] { width: 100%; }
+.advanced { margin-top: 14px; }
+.advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+.estimate { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: 4px; }
+.actions-row { margin-top: 14px; }
+.verdict { font-size: 16px; font-weight: 600; margin-bottom: 12px; }
+.verdict.good { color: var(--up); } .verdict.bad { color: var(--down); }
+.verdict span { font-weight: 400; color: var(--text); font-size: 14px; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.stat { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; background: var(--bg); border-radius: 4px; }
+.stat b { font-size: 15px; }
+.chart-box { position: relative; height: 320px; }
+.chart-box.short { height: 160px; }
+.pager { margin-top: 10px; justify-content: center; }
