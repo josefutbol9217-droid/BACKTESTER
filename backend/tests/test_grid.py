@@ -263,3 +263,24 @@ def test_future_months_and_missing_mark_days(tmp_path):
     w = " ".join(r["warnings"])
     assert "2099" not in w and "Meses sin datos" in w  # solo hasta hoy (los meses vacíos de 2024 en adelante sí)
     assert "1 día(s) (02/01/2024)" in w
+
+
+def test_drawdown_uses_mark_not_last_price_wicks(tmp_path):
+    repo = Repo(tmp_path / "d")
+    n = 600
+    c = np.full(n, 0.1)
+    o = c.copy()
+    lo = c * 0.999
+    lo[300] = 0.02  # mecha de un minuto en el último precio (el precio de marca no la tiene)
+    bars = {"time": T0 + np.arange(n, dtype=np.int64) * 60_000, "open": o, "high": c * 1.001, "low": lo, "close": c,
+            "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    mark = {k: v.copy() for k, v in bars.items()}
+    mark["low"] = c * 0.999
+    put(repo, "mark_1m", mark)
+    cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.05, upper=0.15, grids=20, direction="long",
+                     investment=1000, leverage=3, fee_maker_pct=0, fee_taker_pct=0, slippage_pct=0)
+    r = run_grid(repo, cfg)
+    s = r["summary"]
+    assert not s["liquidated"]
+    assert s["max_dd"] < 1000 and s["max_dd_pct"] < 100

@@ -409,10 +409,12 @@ def run_chunk(
         if st[S_STARTED] != 0.0:
             pos = st[S_POS]
             eq_close = _equity(st, prm, ci)
+            # el peor momento de la vela se mide con el precio de marca (como Binance muestra el PnL
+            # no realizado y decide la liquidación); sin marca, con el último precio
             if pos > 0.0:
-                eq_low = _equity(st, prm, li)
+                eq_low = min(_equity(st, prm, mk_lo), eq_close)
             elif pos < 0.0:
-                eq_low = _equity(st, prm, hi)
+                eq_low = min(_equity(st, prm, mk_hi), eq_close)
             else:
                 eq_low = eq_close
             if st[S_STOPPED] == 3.0:

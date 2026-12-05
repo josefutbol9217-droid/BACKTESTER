@@ -70,7 +70,7 @@ Con tasa positiva, los long pagan y los short cobran.
 
 - **Ganancia del grid:** cantidad × distancia entre niveles por cada ciclo completo de una casilla (compra y venta, o venta y compra). Es bruta: las comisiones se muestran aparte.
 - **PnL realizado:** se calcula con precio medio, como lo muestra Binance.
-- **Drawdown:** caída desde el máximo de capital anterior. Usa el peor precio de cada vela.
+- **Drawdown:** caída desde el máximo de capital anterior. El peor momento de cada vela se mide con el **precio de marca**, igual que Binance calcula el PnL no realizado y la liquidación. Así, una mecha del último precio que no liquida no infla el drawdown. Si no hay precio de marca, se usa el último precio.
 - **Curva de capital:** un punto por hora (o menos, si la prueba es muy larga).
 
 ## 9. Lo que no se simula
