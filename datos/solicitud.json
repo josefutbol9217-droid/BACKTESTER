@@ -1,8 +1,7 @@
 {
   "symbol": "DOGEUSDT",
   "pedidos": [
-    {"kind": "klines_1m", "desde": "2020-01", "hasta": "2026-11", "meses_por_tarea": 84},
-    {"kind": "funding", "desde": "2020-01", "hasta": "2026-11", "meses_por_tarea": 84},
-    {"kind": "trades_1s", "desde": "2020-01", "hasta": "2023-12", "meses_por_tarea": 4}
-  ]
+    {"kind": "mark_1m", "desde": "2020-01", "hasta": "2026-11", "meses_por_tarea": 84}
+  ],
+  "ya_publicados": ["klines_1m 2020-07..2026-11", "funding 2020-07..2026-11", "trades_1s 2020-07..2026-11"]
 }
