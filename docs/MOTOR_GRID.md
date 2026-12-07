@@ -21,8 +21,10 @@ Este documento explica, regla por regla, qué hace el motor (`backend/backtester
 - **Al arrancar:** como Binance, el nivel **más cercano** al precio queda sin orden. Los de abajo tienen compras y los de arriba, ventas.
 - **Dirección:**
   - **Neutral:** empieza sin posición.
-  - **Long:** compra a mercado (taker) lo que corresponde a las ventas de arriba.
-  - **Short:** vende a mercado lo que corresponde a las compras de abajo.
+  - **Long / short sin posición inicial** (por defecto; es como se usa con Binance): el bot arranca sin posición.
+    - En long pone solo las compras de abajo. Cuando se llena una, pone su venta un nivel arriba. Los niveles de arriba del precio inicial no operan hasta que se llena una compra debajo de ellos.
+    - En short es al revés.
+  - **Long / short con posición inicial** (opción «Abrir posición inicial a mercado»): long compra a mercado (taker) lo que corresponde a las ventas de arriba; short vende a mercado lo que corresponde a las compras de abajo.
 
 ## 3. Cuándo se llena una orden
 
@@ -71,7 +73,7 @@ En cada vela se calcula el capital con el peor precio de marca de ese minuto: el
 | Long, 0,04–0,06, 10 grids, 50,5 USDT, 2x | 0 | 0 |
 | Long, 0,03449–0,06, 20 grids, 50,5 USDT, 5x | 0,02240 | 0,02241 |
 
-Ese número es solo una referencia: al no contar la posición inicial, en long y short **puede quedar más lejos que la liquidación real**. Por eso el programa también muestra el **peor caso**: posición inicial más todas las órdenes en contra, siguiendo el precio nivel por nivel. La simulación no usa ninguna de las dos estimaciones: revisa en cada vela la posición real de ese momento.
+Sin posición inicial (el modo por defecto), ese número es el riesgo real si el precio va en contra sin rebotar. Si activas la posición inicial, **puede quedar más lejos que la liquidación real**, porque no la cuenta. Por eso el programa también muestra el **peor caso**: posición inicial más todas las órdenes en contra, siguiendo el precio nivel por nivel. La simulación no usa ninguna de las dos estimaciones: revisa en cada vela la posición real de ese momento.
 
 Binance usa niveles de margen de mantenimiento según el tamaño de la posición. Para posiciones grandes, ajusta el porcentaje en «Avanzado».
 

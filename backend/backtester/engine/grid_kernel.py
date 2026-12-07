@@ -76,7 +76,8 @@ P_MARGIN = 10  # inversión (margen inicial, USDT)
 P_START_T = 11  # no arrancar antes de este momento (ms)
 P_END_T = 12  # ignorar velas desde este momento (ms)
 P_STOP_MARK = 13  # 1 = los topes se revisan con el precio de marca
-P_SIZE = 14
+P_OPEN_INIT = 14  # 1 = long/short abren su posición a mercado al arrancar
+P_SIZE = 15
 
 # Tipos de ejecución en la lista de operaciones
 F_GRID = 0
@@ -160,6 +161,17 @@ def _start(st, prm, levels, lastside, t, price, fills_t, fills_p, fills_q, fills
     q = prm[P_Q]
     if mode == 0:
         b = q * n1
+    elif prm[P_OPEN_INIT] == 0.0:
+        # Sin posición inicial: el bot arranca sin posición. En long, los niveles de arriba no tienen
+        # orden hasta que se llena una compra (su venta va un nivel arriba); en short, al revés.
+        # Se modela anulando esos niveles: sus órdenes quedan en precios inalcanzables.
+        b = q * n1
+        if mode == 1:
+            for j in range(k + 1, n + 1):
+                levels[j] = np.inf
+        else:
+            for j in range(0, k):
+                levels[j] = -np.inf
     elif mode == 1:
         b = 0.0
     else:

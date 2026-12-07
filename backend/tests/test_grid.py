@@ -29,7 +29,7 @@ def put(repo, kind, cols):
     repo.store.write_month("um", SYM, kind, month, cols)
 
 
-def reference(bars, levels, q, mode, maker, taker, cross, slip):
+def reference(bars, levels, q, mode, maker, taker, cross, slip, open_init=True):
     """Simulación orden por orden (sin el atajo de n1) para comparar."""
     n = len(levels) - 1
     fills = []
@@ -44,6 +44,11 @@ def reference(bars, levels, q, mode, maker, taker, cross, slip):
             orders = [("sell", levels[i + 1]) if i >= k else ("buy", levels[i]) for i in range(n)]
             n1 = sum(1 for x in orders if x[0] == "sell")
             b = {0: q * n1, 1: 0.0, 2: q * n}[mode]
+            if not open_init and mode != 0:
+                # sin posición inicial: en long, las casillas de arriba no tienen orden; en short, las de abajo
+                b = q * n1
+                orders = [("nada", math.nan) if (mode == 1 and i >= k) or (mode == 2 and i < k) else x
+                          for i, x in enumerate(orders)]
             target = q * n1 - b
             if target:
                 px = p * (1 + slip) if target > 0 else p * (1 - slip)
@@ -71,15 +76,16 @@ def reference(bars, levels, q, mode, maker, taker, cross, slip):
     return fills
 
 
-@pytest.mark.parametrize("direction,mode", [("neutral", 0), ("long", 1), ("short", 2)])
+@pytest.mark.parametrize("direction,mode,open_init", [("neutral", 0, False), ("long", 1, True), ("short", 2, True),
+                                                      ("long", 1, False), ("short", 2, False)])
 @pytest.mark.parametrize("fill_mode", ["cruce", "toque"])
-def test_matches_order_by_order_reference(tmp_path, direction, mode, fill_mode):
+def test_matches_order_by_order_reference(tmp_path, direction, mode, open_init, fill_mode):
     repo = Repo(tmp_path / "d")
     bars = walk(3000, seed=mode + 7)
     put(repo, "klines_1m", bars)
     cfg = GridConfig(start="2024-01-01", end="2024-01-31", lower=0.085, upper=0.115, grids=17,
                      direction=direction, investment=500, leverage=2, fill_mode=fill_mode, close_at_end=False,
-                     fee_maker_pct=0.02, fee_taker_pct=0.05, slippage_pct=0.0, mmr_pct=0.0)
+                     fee_maker_pct=0.02, fee_taker_pct=0.05, slippage_pct=0.0, mmr_pct=0.0, open_initial=open_init)
     r = run_grid(repo, cfg)
     q = r["summary"]["qty_per_grid"]
     rows = list(fills_rows(r["_fills"]))
@@ -87,8 +93,8 @@ def test_matches_order_by_order_reference(tmp_path, direction, mode, fill_mode):
     lv = np.array(r["levels"])
     cross = cfg.tick if fill_mode == "cruce" else 0.0
     ref = reference(zip(bars["time"], bars["open"], bars["high"], bars["low"], bars["close"]), lv, q, mode,
-                    0.0002, 0.0005, cross, 0.0)
-    assert len(got) > 50
+                    0.0002, 0.0005, cross, 0.0, open_init)
+    assert len(got) > 30
     assert got == ref
 
     # contabilidad: capital final = inversión + realizado − comisiones + funding + no realizado
@@ -136,7 +142,8 @@ def test_funding_sign_long_pays(tmp_path):
     put(repo, "funding", {"time": np.array([T0 + 8 * 3600_000, T0 + 16 * 3600_000], dtype=np.int64),
                           "rate": np.array([0.0001, 0.0001])})
     cfg = GridConfig(start="2024-01-01", end="2024-01-01", lower=0.05, upper=0.2, grids=10, direction="long",
-                     investment=1000, leverage=2, fee_maker_pct=0, fee_taker_pct=0, slippage_pct=0, close_at_end=False)
+                     investment=1000, leverage=2, fee_maker_pct=0, fee_taker_pct=0, slippage_pct=0, close_at_end=False,
+                     open_initial=True)
     r = run_grid(repo, cfg)
     s = r["summary"]
     pos = s["position_end"]
@@ -343,8 +350,13 @@ def test_matches_binance_screen_long_2x():
     assert e["profit_pct_min"] == 4.09
     liq = e["liquidation"]
     # Binance muestra 0: las 5 compras de abajo (740 DOGE ≈ 32 USDT) valen menos que el margen
+    assert liq["initial_position"] == 0 and liq["binance"]["down"] == 0.0
+    # sin posición inicial (como se usa por defecto), ni el peor caso llega a liquidar
+    assert liq["down"] is None
+    # con la opción «abrir posición al iniciar», la posición llega a 1480 DOGE (≈ 68,6 USDT) y sí se liquida
+    cfg.open_initial = True
+    liq = grid_estimates(cfg, 0.04927)["liquidation"]
     assert liq["initial_position"] == 740 and liq["binance"]["down"] == 0.0
-    # pero sumadas a la posición inicial (1480 DOGE ≈ 68,6 USDT) sí se puede liquidar
     assert 0.012 < liq["down"]["price"] < 0.013
 
 

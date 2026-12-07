@@ -63,7 +63,7 @@ function Editor({ cfg, set, estimate }) {
             <option value="geometrica">Geométrico (mismo % entre niveles)</option>
           </select>
         </Field>
-        <Field label="Dirección" hint={{ neutral: 'Empieza sin posición: compra abajo y vende arriba.', long: 'Abre una compra al iniciar y gana más si el precio sube.', short: 'Abre una venta al iniciar y gana más si el precio baja.' }[cfg.direction]}>
+        <Field label="Dirección" hint={{ neutral: 'Empieza sin posición: compra abajo y vende arriba.', long: 'Solo compra abajo; cada compra se vende un nivel arriba.', short: 'Solo vende arriba; cada venta se recompra un nivel abajo.' }[cfg.direction]}>
           <select value={cfg.direction} onChange={(e) => f('direction')(e.target.value)}>
             <option value="neutral">Neutral</option>
             <option value="long">Long (alcista)</option>
@@ -71,6 +71,17 @@ function Editor({ cfg, set, estimate }) {
           </select>
         </Field>
       </div>
+
+      {cfg.direction !== 'neutral' && (
+        <div className="form-grid" style={{ marginTop: 10 }}>
+          <Field label="Al crear el bot" hint={cfg.open_initial ? 'Compra (o vende) a mercado la posición de los niveles del otro lado del precio.' : 'Arranca sin posición: los niveles del otro lado del precio esperan a que se llene una orden.'}>
+            <select value={cfg.open_initial ? '1' : '0'} onChange={(e) => f('open_initial')(e.target.value === '1')}>
+              <option value="0">No abrir posición al iniciar</option>
+              <option value="1">Abrir posición inicial a mercado</option>
+            </select>
+          </Field>
+        </div>
+      )}
 
       <h4>Capital</h4>
       <div className="form-grid">

@@ -58,6 +58,8 @@ class GridConfig:
     qty_override: float | None = None
     mmr_pct: float = 0.65  # margen de mantenimiento (DOGEUSDT, primer nivel; comprobado con Binance)
     close_at_end: bool = True
+    # Long/short: abrir a mercado la posición inicial al crear el bot (opción de Binance). Por defecto no.
+    open_initial: bool = False
     notes: str = ""
     extra: dict = field(default_factory=dict)
 
@@ -136,6 +138,7 @@ class GridConfig:
         if self.fill_mode not in FILL_MODES:
             raise ValueError("Modo de llenado inválido")
         self.close_at_end = bool(self.close_at_end)
+        self.open_initial = bool(self.open_initial)
 
     def levels(self) -> np.ndarray:
         n = self.grids
@@ -213,7 +216,8 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
     n = levels.shape[0] - 1
     k = int(np.argmin(np.abs(levels - p0)))  # el nivel más cercano queda sin orden
     n1 = n - k
-    b = {"neutral": q * n1, "long": 0.0, "short": q * n}[cfg.direction]
+    no_init = cfg.direction != "neutral" and not cfg.open_initial
+    b = q * n1 if (cfg.direction == "neutral" or no_init) else {"long": 0.0, "short": q * n}[cfg.direction]
     pos0 = q * n1 - b
     mmr = cfg.mmr_pct / 100
     # Igual que la pantalla de Binance: sin comisiones ni deslizamiento.
@@ -226,6 +230,8 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
             fills = [float(levels[i]) for i in range(n - n1 - 1, -1, -1)]  # compras, de arriba hacia abajo
         else:
             fills = [float(levels[i]) for i in range(n - n1 + 1, n + 1)]  # ventas, de abajo hacia arriba
+        if no_init and (down == (cfg.direction == "short")):
+            fills = []  # sin posición inicial, ese lado no tiene órdenes
         prev = p0
         for nxt in fills + [0.0 if down else math.inf]:
             m = cfg.investment + real - fees
@@ -411,9 +417,11 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
     prm[K.P_START_T] = start_ms
     prm[K.P_END_T] = end_ms
     prm[K.P_STOP_MARK] = 1.0 if cfg.stop_source == "marca" else 0.0
+    prm[K.P_OPEN_INIT] = 1.0 if cfg.open_initial else 0.0
 
     st = K.new_state()
     st[K.S_PEAK] = cfg.investment
+    k_levels = levels.copy()  # el núcleo puede anular niveles al arrancar (sin posición inicial)
     lastside = np.zeros(cfg.grids, dtype=np.int8)
 
     fund = repo.store.load_range("um", symbol, "funding", start_ms, end_ms)
@@ -465,7 +473,7 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
         n = md.t.shape[0]
         while i < n:
             i, nf, ne = K.run_chunk(md.t, md.o, md.h, md.l, md.c, md.mt, md.mh, md.ml, ft, fr, fm,
-                                    levels, prm, st, lastside, *buf_f, *buf_e, i)
+                                    k_levels, prm, st, lastside, *buf_f, *buf_e, i)
             if nf:
                 fills_parts.append([b[:nf].copy() for b in buf_f])
             if ne:
