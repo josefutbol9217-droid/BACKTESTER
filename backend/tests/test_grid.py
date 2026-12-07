@@ -380,4 +380,7 @@ def test_matches_binance_short_10x_profit():
 
     cfg = GridConfig(lower=0.04, upper=0.06383, grids=30, spacing="geometrica", direction="short",
                      investment=50.5, leverage=10)
-    assert grid_estimates(cfg, 0.0491)["profit_pct_min"] == 1.52
+    e = grid_estimates(cfg, 0.0491)
+    assert e["profit_pct_min"] == 1.52
+    assert e["qty_per_grid"] == 255  # Binance: 255 DOGE
+    assert e["liquidation"]["binance"]["up"] == pytest.approx(0.06771, abs=2e-5)  # Binance: 0.06771
