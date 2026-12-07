@@ -327,3 +327,20 @@ def test_matches_binance_screen():
     # la cantidad exacta de Binance también se puede escribir a mano
     cfg.qty_override = 200
     assert grid_estimates(cfg, 0.04476)["qty_per_grid"] == 200
+
+
+def test_matches_binance_screen_long_2x():
+    """Segunda captura de Binance (07/12/2026): long, 0,04–0,06, 10 grids geométrico, 50,5 USDT, 2x,
+    precio 0,04927 → 148 DOGE por orden, 4,09 % por grid, «Precio de Liq. estimado 0.00000»."""
+    from backtester.engine.grid import grid_estimates
+
+    cfg = GridConfig(lower=0.04, upper=0.06, grids=10, spacing="geometrica", direction="long",
+                     investment=50.5, leverage=2)
+    e = grid_estimates(cfg, 0.04927)
+    assert e["qty_per_grid"] == 148
+    assert round(e["profit_pct_min"], 2) == 4.09
+    liq = e["liquidation"]
+    # Binance muestra 0: la posición inicial (740 DOGE ≈ 36,5 USDT) vale menos que el margen
+    assert liq["initial_position"] == 740 and liq["binance"]["down"] == 0.0
+    # pero si se llenan las 5 compras de abajo (1480 DOGE ≈ 68,6 USDT) sí se puede liquidar
+    assert 0.012 < liq["down"]["price"] < 0.013

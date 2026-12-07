@@ -250,7 +250,18 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
             prev = nxt
         return None, pos
 
-    out = {}
+    # Lo que muestra Binance al crear el bot (comprobado con dos capturas):
+    #  - long/short: el precio de liquidación de la posición que se abre al arrancar (0 si con esa
+    #    posición no se puede liquidar, porque vale menos que el margen);
+    #  - neutral: arranca sin posición, y Binance muestra el caso de que se llenen las órdenes en contra.
+    out = {"binance": None}
+    if pos0 > 0:
+        lp = (pos0 * entry - cfg.investment) / (pos0 * (1 - mmr))
+        out["binance"] = {"down": max(lp, 0.0), "up": None}
+    elif pos0 < 0:
+        s0 = -pos0
+        out["binance"] = {"down": None, "up": (cfg.investment + s0 * entry) / (s0 * (1 + mmr))}
+    out["initial_position"] = pos0
     for key, down in (("down", True), ("up", False)):
         lp, pos = walk(down)
         out[key] = None if lp is None else {"price": lp, "pct": (lp / p0 - 1) * 100, "position": pos}

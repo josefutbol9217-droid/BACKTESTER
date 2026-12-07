@@ -14,6 +14,14 @@ function liqText(l) {
   return parts.length ? parts.join(' · ') : 'no se liquida aunque el precio cruce todo el rango'
 }
 
+// Lo que muestra Binance al crear el bot: en long/short, la liquidación de la posición inicial.
+function binanceLiqText(l) {
+  if (!l) return null
+  if (!l.binance) return liqText(l) // neutral: igual que el peor caso
+  const v = l.binance.down ?? l.binance.up
+  return v === 0 ? '0 (con la posición inicial no se puede liquidar)' : num(v)
+}
+
 const signCls = (v) => (v > 0 ? 'ok' : v < 0 ? 'neg' : '')
 
 // --- campos del formulario ---------------------------------------------------------------------
@@ -117,7 +125,8 @@ function Editor({ cfg, set, estimate }) {
               <span>Distancia entre niveles: <b>{num(estimate.step_min, 6)}{estimate.step_max - estimate.step_min > 1e-9 ? ` – ${num(estimate.step_max, 6)}` : ''}</b></span>
               {estimate.start_price ? <span>Precio al inicio de la prueba: <b>{num(estimate.start_price)}</b></span>
                 : <span className="warn">No hay velas descargadas para la fecha de inicio (la cantidad se estimó con el precio medio del rango).</span>}
-              {estimate.liquidation && <span>Liquidación estimada del bot: <b className="neg">{liqText(estimate.liquidation)}</b></span>}
+              {estimate.liquidation && <span>Liquidación como la muestra Binance al crear: <b className="neg">{binanceLiqText(estimate.liquidation)}</b></span>}
+              {estimate.liquidation && <span>Peor caso (se llenan todas las órdenes en contra): <b className="neg">{liqText(estimate.liquidation)}</b></span>}
               {estimate.notional_per_order < 5 && <span className="warn">Binance exige órdenes de al menos 5 USDT: sube la inversión o baja los grids.</span>}
             </>
           )}
@@ -159,7 +168,7 @@ function Summary({ r }) {
         <Stat label="Posición máxima" value={`${num(s.max_position, 0)} DOGE`} />
         <Stat label={s.closed_at_end ? 'Posición al final (se cerró)' : 'Posición al final (abierta)'} value={`${num(s.position_end, 0)} DOGE`}
           sub={s.position_end ? `precio medio ${num(s.avg_price_end)} · no realizado ${usd(s.unrealized_end)}` : null} />
-        <Stat label="Liquidación estimada al arrancar" value={liqText(s.est_liquidation) ?? '—'} sub="si el precio fuera en contra sin rebotes" />
+        <Stat label="Liquidación, peor caso" value={liqText(s.est_liquidation) ?? '—'} sub={`si se llenan todas las órdenes en contra · Binance al crear: ${binanceLiqText(s.est_liquidation) ?? '—'}`} />
         <Stat label="Datos usados" value={`${num(s.days_1s, 0)} días en 1 s · ${num(s.days_1m, 0)} en 1 m`} sub={`${num(s.bars_1s + s.bars_1m, 0)} velas en ${num(s.elapsed_s, 1)} s`} />
       </div>
       {s.stop_reason && <p className={s.liquidated ? 'neg' : 'warn'}>{s.stop_reason} el {utc(s.end_time)} UTC{s.liquidation_price ? ` a ${num(s.liquidation_price)}` : ''}.</p>}
