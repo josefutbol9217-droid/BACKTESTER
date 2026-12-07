@@ -60,9 +60,18 @@ En cada vela se calcula el capital con el peor precio de marca de ese minuto: el
 - Por eso, con el mismo apalancamiento, el bot se liquida mucho más lejos. Ejemplo: grid long con 20x, 10 grids de 0,09 a 0,11, arrancando en 0,10 → liquidación estimada a −7,2 %. Una orden normal con 20x se liquida a −4,5 % aproximadamente.
 - Al armar el bot, el programa muestra la **liquidación estimada** como lo hace Binance: camina el precio en contra, nivel por nivel, sin rebotes y sin contar comisiones. Con el ejemplo de arriba da 0,03799 (long) y 0,05192 (short), igual que la app (`test_matches_binance_screen`). Esa estimación da exactamente el mismo precio que la simulación cuando el precio cae sin rebotar (`test_estimated_liquidation_matches_backtest`).
 
-**Por qué Binance a veces muestra «Precio de Liq. estimado 0.00000».** En long y short, Binance muestra la liquidación de la posición que se abre **al arrancar**. Si esa posición vale menos que el margen, ni aunque DOGE llegue a 0 se pierde todo, y por eso muestra 0. Ejemplo: long, 0,04–0,06, 10 grids, 50,5 USDT, 2x → posición inicial de 740 DOGE (≈ 36,5 USDT).
+**Cómo calcula Binance el «Precio de Liq. estimado» al crear el bot** (comprobado con tres capturas de la app, ver `test_matches_binance_screen*`):
+- Supone que se llenan **todas las órdenes en contra**, cada una a su precio: en long, todas las compras de abajo; en short, todas las ventas de arriba; en neutral, los dos lados.
+- **No cuenta** la posición que el bot abre al arrancar.
+- Si con eso no alcanza a perder el margen, muestra **0**.
 
-Pero si el precio baja y se llenan las 5 compras de abajo, la posición sube a 1480 DOGE (≈ 68,6 USDT, más que el margen) y entonces sí hay liquidación, cerca de 0,0123 (−75 %). Por eso el programa muestra las dos cifras: **«como la muestra Binance al crear»** y **«peor caso»**. La simulación no usa ninguna de las dos: revisa en cada vela la posición real de ese momento.
+| Captura | Binance | Programa |
+|---|---|---|
+| Neutral, 0,04–0,05, 2 grids, 0,35 USDT, 75x | 0,03799 / 0,05192 | 0,03799 / 0,05192 |
+| Long, 0,04–0,06, 10 grids, 50,5 USDT, 2x | 0 | 0 |
+| Long, 0,03449–0,06, 20 grids, 50,5 USDT, 5x | 0,02240 | 0,02241 |
+
+Ese número es solo una referencia: al no contar la posición inicial, en long y short **puede quedar más lejos que la liquidación real**. Por eso el programa también muestra el **peor caso**: posición inicial más todas las órdenes en contra, siguiendo el precio nivel por nivel. La simulación no usa ninguna de las dos estimaciones: revisa en cada vela la posición real de ese momento.
 
 Binance usa niveles de margen de mantenimiento según el tamaño de la posición. Para posiciones grandes, ajusta el porcentaje en «Avanzado».
 

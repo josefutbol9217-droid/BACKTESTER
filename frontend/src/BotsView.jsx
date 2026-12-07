@@ -16,10 +16,10 @@ function liqText(l) {
 
 // Lo que muestra Binance al crear el bot: en long/short, la liquidación de la posición inicial.
 function binanceLiqText(l) {
-  if (!l) return null
-  if (!l.binance) return liqText(l) // neutral: igual que el peor caso
-  const v = l.binance.down ?? l.binance.up
-  return v === 0 ? '0 (con la posición inicial no se puede liquidar)' : num(v)
+  const b = l?.binance
+  if (!b || (b.down == null && b.up == null)) return null
+  const f = (v) => (v === 0 ? '0 (no alcanza a perder el margen)' : num(v))
+  return [b.down != null && `abajo ${f(b.down)}`, b.up != null && `arriba ${f(b.up)}`].filter(Boolean).join(' · ')
 }
 
 const signCls = (v) => (v > 0 ? 'ok' : v < 0 ? 'neg' : '')
@@ -120,7 +120,7 @@ function Editor({ cfg, set, estimate }) {
         <div className="estimate small">
           {estimate.error ? <span className="warn">{estimate.error}</span> : (
             <>
-              <span>Ganancia por grid (después de comisiones): <b>{num(estimate.profit_pct_min, 3)} % – {num(estimate.profit_pct_max, 3)} %</b></span>
+              <span>Ganancia por grid (después de comisiones): <b>{estimate.profit_pct_min === estimate.profit_pct_max ? `${num(estimate.profit_pct_min, 2)} %` : `${num(estimate.profit_pct_min, 2)} % – ${num(estimate.profit_pct_max, 2)} %`}</b></span>
               <span>Cantidad por orden: <b>{num(estimate.qty_per_grid, 0)} DOGE</b> (≈ {usd(estimate.notional_per_order)} USDT)</span>
               <span>Distancia entre niveles: <b>{num(estimate.step_min, 6)}{estimate.step_max - estimate.step_min > 1e-9 ? ` – ${num(estimate.step_max, 6)}` : ''}</b></span>
               {estimate.start_price ? <span>Precio al inicio de la prueba: <b>{num(estimate.start_price)}</b></span>

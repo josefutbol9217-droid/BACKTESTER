@@ -324,6 +324,8 @@ def test_matches_binance_screen():
     assert round(e["profit_pct_min"], 2) == 11.76
     assert round(e["liquidation"]["down"]["price"], 5) == 0.03799
     assert round(e["liquidation"]["up"]["price"], 5) == 0.05192
+    assert round(e["liquidation"]["binance"]["down"], 5) == 0.03799
+    assert round(e["liquidation"]["binance"]["up"], 5) == 0.05192
     # la cantidad exacta de Binance también se puede escribir a mano
     cfg.qty_override = 200
     assert grid_estimates(cfg, 0.04476)["qty_per_grid"] == 200
@@ -338,9 +340,22 @@ def test_matches_binance_screen_long_2x():
                      investment=50.5, leverage=2)
     e = grid_estimates(cfg, 0.04927)
     assert e["qty_per_grid"] == 148
-    assert round(e["profit_pct_min"], 2) == 4.09
+    assert e["profit_pct_min"] == 4.09
     liq = e["liquidation"]
-    # Binance muestra 0: la posición inicial (740 DOGE ≈ 36,5 USDT) vale menos que el margen
+    # Binance muestra 0: las 5 compras de abajo (740 DOGE ≈ 32 USDT) valen menos que el margen
     assert liq["initial_position"] == 740 and liq["binance"]["down"] == 0.0
-    # pero si se llenan las 5 compras de abajo (1480 DOGE ≈ 68,6 USDT) sí se puede liquidar
+    # pero sumadas a la posición inicial (1480 DOGE ≈ 68,6 USDT) sí se puede liquidar
     assert 0.012 < liq["down"]["price"] < 0.013
+
+
+def test_matches_binance_screen_long_5x():
+    """Tercera captura (07/12/2026): long, 0,03449–0,06, 20 grids geométrico, 50,5 USDT, 5x →
+    208 DOGE por orden, 2,76 % por grid, liquidación estimada 0,02240."""
+    from backtester.engine.grid import grid_estimates
+
+    cfg = GridConfig(lower=0.03449, upper=0.06, grids=20, spacing="geometrica", direction="long",
+                     investment=50.5, leverage=5)
+    e = grid_estimates(cfg, 0.04927)
+    assert e["qty_per_grid"] == 208
+    assert e["profit_pct_min"] == 2.76
+    assert e["liquidation"]["binance"]["down"] == pytest.approx(0.02240, abs=2e-5)

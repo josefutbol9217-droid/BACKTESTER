@@ -182,8 +182,12 @@ def grid_estimates(cfg: GridConfig, price: float | None = None) -> dict:
     """Números para mostrar mientras se arma el bot (no necesitan datos)."""
     lv = cfg.levels()
     steps = np.diff(lv)
-    pct = steps / lv[:-1] * 100
-    fees = 2 * cfg.fee_maker_pct
+    # Como Binance: con los niveles sin redondear al tick, y cortando (no redondeando) a 2 decimales.
+    n = cfg.grids
+    raw = (np.linspace(cfg.lower, cfg.upper, n + 1) if cfg.spacing == "aritmetica"
+           else cfg.lower * (cfg.upper / cfg.lower) ** (np.arange(n + 1) / n))
+    pct = np.floor((np.diff(raw) / raw[:-1] * 100 - 2 * cfg.fee_maker_pct) * 100 + 1e-9) / 100
+    fees = 0.0
     out = {
         "levels": lv.tolist() if lv.shape[0] <= 1001 else None,
         "step_min": float(steps.min()),
@@ -250,18 +254,19 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
             prev = nxt
         return None, pos
 
-    # Lo que muestra Binance al crear el bot (comprobado con dos capturas):
-    #  - long/short: el precio de liquidación de la posición que se abre al arrancar (0 si con esa
-    #    posición no se puede liquidar, porque vale menos que el margen);
-    #  - neutral: arranca sin posición, y Binance muestra el caso de que se llenen las órdenes en contra.
-    out = {"binance": None}
-    if pos0 > 0:
-        lp = (pos0 * entry - cfg.investment) / (pos0 * (1 - mmr))
-        out["binance"] = {"down": max(lp, 0.0), "up": None}
-    elif pos0 < 0:
-        s0 = -pos0
-        out["binance"] = {"down": None, "up": (cfg.investment + s0 * entry) / (s0 * (1 + mmr))}
-    out["initial_position"] = pos0
+    # Lo que muestra Binance al crear el bot (comprobado con tres capturas): supone que se llenan
+    # TODAS las órdenes en contra a su precio (en long, todas las compras de abajo), pero no cuenta
+    # la posición que se abre al arrancar. Si con eso no alcanza a perder el margen, muestra 0.
+    buys = levels[:n - n1]  # niveles con compra (debajo del nivel que queda sin orden)
+    sells = levels[n - n1 + 1:]  # niveles con venta
+    bz = {"down": None, "up": None}
+    if cfg.direction in ("long", "neutral") and buys.shape[0]:
+        pos = q * buys.shape[0]
+        bz["down"] = max((q * float(buys.sum()) - cfg.investment) / (pos * (1 - mmr)), 0.0)
+    if cfg.direction in ("short", "neutral") and sells.shape[0]:
+        pos = q * sells.shape[0]
+        bz["up"] = (cfg.investment + q * float(sells.sum())) / (pos * (1 + mmr))
+    out = {"binance": bz, "initial_position": pos0}
     for key, down in (("down", True), ("up", False)):
         lp, pos = walk(down)
         out[key] = None if lp is None else {"price": lp, "pct": (lp / p0 - 1) * 100, "position": pos}
