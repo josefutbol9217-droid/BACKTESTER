@@ -371,3 +371,13 @@ def test_matches_binance_screen_long_5x():
     assert e["qty_per_grid"] == 208
     assert e["profit_pct_min"] == 2.76
     assert e["liquidation"]["binance"]["down"] == pytest.approx(0.02240, abs=2e-5)
+
+
+def test_matches_binance_short_10x_profit():
+    """Cuarta comparación (07/12/2026): short, 0,04–0,06383, 30 grids geométrico, 50,5 USDT, 10x →
+    Binance muestra 1,52 % por grid (la comisión se cobra sobre el precio de cada orden)."""
+    from backtester.engine.grid import grid_estimates
+
+    cfg = GridConfig(lower=0.04, upper=0.06383, grids=30, spacing="geometrica", direction="short",
+                     investment=50.5, leverage=10)
+    assert grid_estimates(cfg, 0.0491)["profit_pct_min"] == 1.52

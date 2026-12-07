@@ -189,7 +189,11 @@ def grid_estimates(cfg: GridConfig, price: float | None = None) -> dict:
     n = cfg.grids
     raw = (np.linspace(cfg.lower, cfg.upper, n + 1) if cfg.spacing == "aritmetica"
            else cfg.lower * (cfg.upper / cfg.lower) ** (np.arange(n + 1) / n))
-    pct = np.floor((np.diff(raw) / raw[:-1] * 100 - 2 * cfg.fee_maker_pct) * 100 + 1e-9) / 100
+    # Ganancia neta de comprar en un nivel y vender en el siguiente, con la comisión sobre cada precio:
+    # (venta × (1 − f) − compra × (1 + f)) ÷ compra.
+    f = cfg.fee_maker_pct / 100
+    ratio = raw[1:] / raw[:-1]
+    pct = np.floor((ratio * (1 - f) - (1 + f)) * 100 * 100 + 1e-9) / 100
     fees = 0.0
     out = {
         "levels": lv.tolist() if lv.shape[0] <= 1001 else None,

@@ -1,6 +1,6 @@
 """Backtester de escritorio estilo TradingView."""
 
-__version__ = "0.2.7"
+__version__ = "0.2.8"
 APP_NAME = "Backtester"
 
 # Caché de Numba en una carpeta escribible (en el programa instalado, la carpeta
