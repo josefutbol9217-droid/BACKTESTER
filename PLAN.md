@@ -82,13 +82,14 @@ Por defecto, los datos se guardan en `Documentos\Backtester\data\{mercado}\{sím
 
 ### Fase 3 — Motor de backtest + resultados
 - **Bot de grid de futuros (hecho en v0.2.0):** neutral/long/short, aritmético/geométrico, activación, topes, liquidación con precio de marca, funding, recorrido con velas de 1 s; constructor y resultados en la pestaña «Bots de grid». Reglas en `docs/MOTOR_GRID.md`. El modo manual (fase 4) y el de código (fase 5) también podrán crear bots de grid.
-- Pendiente para las estrategias por señales (llegan con la fase 4):
+- **Estrategias por señales (hecho en v0.3.0, junto con la fase 4):** reglas en `docs/MOTOR_ESTRATEGIAS.md`.
 - Señal al cierre de la vela y ejecución en la apertura de la siguiente. **Tests de no-lookahead:** modificar datos futuros no debe cambiar ninguna operación pasada.
 - SL/TP dentro de la vela; si se tocan los dos, se resuelve con las velas de 1s. Si no hay 1s, se aplica la regla conservadora (SL primero) y se marca la operación.
 - Comisiones maker/taker, slippage, apalancamiento, tamaño de posición (% / USDT / DOGE), funding cada 8 h y liquidación aproximada (con precio de marca si existe; si no, con el último precio y la etiqueta «estimación»).
 - Panel de resultados: resumen, rentable sí/no, curva de capital, curva de drawdown, lista de operaciones (al hacer clic, el gráfico salta a la operación), desglose largos/cortos y exportación a CSV.
 
-### Fase 4 — Modo manual
+### Fase 4 — Modo manual (hecho en v0.3.0)
+- Pestaña «Estrategias». Indicadores en `backend/backtester/ta/` (fórmulas de TradingView), reglas y motor en `engine/strategy.py` y `engine/signal_kernel.py`.
 - Hasta 5 indicadores con su panel de configuración, constructor de reglas Y/O con 4 grupos (entrada/salida × largo/corto), SL/TP en % / puntos / ATR, trailing stop, y guardar/cargar en JSON.
 
 ### Fase 5 — Modo código + `GUIA_ESTRATEGIAS.md`

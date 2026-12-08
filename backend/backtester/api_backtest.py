@@ -9,7 +9,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from .api_data import service
-from .engine import bots
+from .engine import bots, strategies
+from .engine.strategy import StrategyConfig, catalog, chart_window, run_strategy
 from .engine.grid import GridConfig, grid_estimates
 from .engine.grid import price_at
 from .engine.jobs import BacktestJob
@@ -144,6 +145,112 @@ def open_folder(bot_id: str):
         os.startfile(folder)  # noqa: S606
         return {"ok": True}
     return {"ok": False, "path": str(folder)}
+
+
+# --- estrategias (modo manual) -----------------------------------------------------------------
+def _scfg(d: dict) -> StrategyConfig:
+    try:
+        return StrategyConfig.from_dict(d)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+def _strategy(sid: str) -> dict:
+    try:
+        return strategies.get_strategy(sid)
+    except KeyError:
+        raise HTTPException(404, "Esa estrategia no existe") from None
+
+
+@router.get("/strategies")
+def list_strategies():
+    return strategies.list_strategies()
+
+
+@router.get("/strategies/catalog")
+def strategy_catalog():
+    return catalog()
+
+
+@router.get("/strategies/defaults")
+def strategy_defaults():
+    return StrategyConfig().to_dict()
+
+
+@router.post("/strategies/validate")
+def validate_strategy(body: BotIn):
+    return {"config": _scfg(body.config).to_dict()}
+
+
+@router.get("/strategies/{sid}")
+def get_strategy(sid: str):
+    return _strategy(sid)
+
+
+@router.post("/strategies")
+def create_strategy(body: BotIn):
+    _scfg(body.config)
+    return strategies.save_strategy(body.config)
+
+
+@router.put("/strategies/{sid}")
+def update_strategy(sid: str, body: BotIn):
+    _strategy(sid)
+    _scfg(body.config)
+    return strategies.save_strategy(body.config, sid)
+
+
+@router.delete("/strategies/{sid}")
+def delete_strategy(sid: str):
+    _strategy(sid)
+    if _job and _job.running and _job.bot_id == sid:
+        raise HTTPException(409, "Esa estrategia se está probando ahora")
+    strategies.delete_strategy(sid)
+    return {"ok": True}
+
+
+@router.post("/strategies/{sid}/run")
+def run_strategy_route(sid: str):
+    global _job
+    s = _strategy(sid)
+    cfg = _scfg(s["config"])
+    svc = service()
+    with _job_lock:
+        if _job and _job.running:
+            raise HTTPException(409, "Ya hay un backtest en curso")
+        if svc.busy():
+            raise HTTPException(409, "Espera a que termine la descarga de datos")
+        _job = BacktestJob(svc.repo, sid, cfg, runner=run_strategy, saver=strategies.save_result, kind="estrategia")
+        _job.start_background()
+        return _job.snapshot()
+
+
+@router.get("/strategies/{sid}/result")
+def strategy_result(sid: str):
+    _strategy(sid)
+    return strategies.load_result(sid)
+
+
+@router.get("/strategies/{sid}/trades")
+def strategy_trades(sid: str, offset: int = 0, limit: int = 200, side: str | None = None, flagged: bool = False):
+    _strategy(sid)
+    return strategies.trades_page(sid, offset, limit, side, flagged)
+
+
+@router.get("/strategies/{sid}/chart")
+def strategy_chart(sid: str, center: int | None = None, limit: int = 600):
+    cfg = _scfg(_strategy(sid)["config"])
+    return chart_window(service().repo, cfg, strategies.load_trades(sid), None if center is None else center * 1000, limit)
+
+
+@router.post("/strategies/{sid}/export")
+def strategy_export(sid: str):
+    _strategy(sid)
+    try:
+        path = strategies.export_csv(sid, downloads_dir())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"path": str(path)}
 
 
 def shutdown_backtest() -> None:

@@ -9,14 +9,17 @@ import uuid
 
 from ..data.repo import Repo
 from .bots import save_result
-from .grid import Cancelled, GridConfig, run_grid
+from .grid import Cancelled, run_grid
 
 log = logging.getLogger(__name__)
 
 
 class BacktestJob:
-    def __init__(self, repo: Repo, bot_id: str, cfg: GridConfig):
+    def __init__(self, repo: Repo, bot_id: str, cfg, runner=run_grid, saver=save_result, kind: str = "grid"):
         self.id = uuid.uuid4().hex[:8]
+        self.kind = kind
+        self.runner = runner
+        self.saver = saver
         self.repo = repo
         self.bot_id = bot_id
         self.cfg = cfg
@@ -50,8 +53,8 @@ class BacktestJob:
 
     def run(self) -> None:
         try:
-            result = run_grid(self.repo, self.cfg, progress=self._progress, cancelled=lambda: self._cancel)
-            save_result(self.bot_id, result)
+            result = self.runner(self.repo, self.cfg, progress=self._progress, cancelled=lambda: self._cancel)
+            self.saver(self.bot_id, result)
             self.state, self.progress, self.message = "terminado", 1.0, "Listo"
         except Cancelled:
             self.state, self.message = "cancelado", "Cancelado"
@@ -66,6 +69,7 @@ class BacktestJob:
         return {
             "id": self.id,
             "bot_id": self.bot_id,
+            "kind": self.kind,
             "state": self.state,
             "progress": round(self.progress, 4),
             "message": self.message,

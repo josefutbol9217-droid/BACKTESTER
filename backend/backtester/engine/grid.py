@@ -295,13 +295,13 @@ def _qty(cfg: GridConfig, price: float | None = None) -> float:
 
 # --- carga de datos -------------------------------------------------------------------------
 class MonthData:
-    __slots__ = ("t", "o", "h", "l", "c", "n1s", "n1m", "d1s", "d1m", "mt", "mh", "ml", "mo", "no_mark_days")
+    __slots__ = ("t", "o", "h", "l", "c", "f1s", "n1s", "n1m", "d1s", "d1m", "mt", "mh", "ml", "mo", "no_mark_days")
 
 
-def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) -> MonthData | None:
+def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int, use_1s: bool = True) -> MonthData | None:
     """Velas de un mes: 1 s donde hay, 1 m en los días sin 1 s; más el precio de marca de 1 m."""
     store = repo.store
-    s1 = store.read_month("um", symbol, "trades_1s", month, mmap=True)
+    s1 = store.read_month("um", symbol, "trades_1s", month, mmap=True) if use_1s else None
     m1 = store.read_month("um", symbol, "klines_1m", month, mmap=True)
     parts = []
     n1s = n1m = d1s = d1m = 0
@@ -311,6 +311,7 @@ def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) 
         i0, i1 = np.searchsorted(t, [start_ms, end_ms])
         if i1 > i0:
             parts.append({k: np.asarray(s1[k][i0:i1]) for k in ("time", "open", "high", "low", "close")})
+            parts[-1]["f1s"] = np.ones(i1 - i0, np.int8)
             n1s = int(i1 - i0)
             d1s = int(np.unique(_day_index(np.asarray(t[i0:i1]))).shape[0])
         m0, m_end = month_bounds_ms(month)
@@ -324,6 +325,7 @@ def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) 
             keep = ~np.isin(_day_index(tt), days_1s) if days_1s.shape[0] else np.ones(tt.shape[0], bool)
             if keep.any():
                 parts.append({k: np.asarray(m1[k][i0:i1])[keep] for k in ("time", "open", "high", "low", "close")})
+                parts[-1]["f1s"] = np.zeros(int(keep.sum()), np.int8)
                 n1m = int(keep.sum())
                 d1m = int(np.unique(_day_index(tt[keep])).shape[0])
     if not parts:
@@ -340,6 +342,7 @@ def load_month(repo: Repo, symbol: str, month: str, start_ms: int, end_ms: int) 
     md.h = np.ascontiguousarray(cols["high"], dtype=np.float64)
     md.l = np.ascontiguousarray(cols["low"], dtype=np.float64)
     md.c = np.ascontiguousarray(cols["close"], dtype=np.float64)
+    md.f1s = np.ascontiguousarray(cols["f1s"], dtype=np.int8)
     md.n1s, md.n1m, md.d1s, md.d1m = n1s, n1m, d1s, d1m
     mk = store.read_month("um", symbol, "mark_1m", month, mmap=True)
     if mk is not None and mk["time"].shape[0]:

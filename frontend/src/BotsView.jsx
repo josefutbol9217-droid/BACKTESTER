@@ -25,7 +25,7 @@ function binanceLiqText(l) {
 const signCls = (v) => (v > 0 ? 'ok' : v < 0 ? 'neg' : '')
 
 // --- campos del formulario ---------------------------------------------------------------------
-function Field({ label, hint, children }) {
+export function Field({ label, hint, children }) {
   return (
     <label className="field">
       <span>{label}</span>
@@ -35,7 +35,7 @@ function Field({ label, hint, children }) {
   )
 }
 
-function NumInput({ value, onChange, optional, step = 'any', placeholder }) {
+export function NumInput({ value, onChange, optional, step = 'any', placeholder }) {
   return (
     <input type="number" step={step} value={value ?? ''} placeholder={placeholder ?? (optional ? 'sin usar' : '')}
       onChange={(e) => onChange(e.target.value === '' ? (optional ? null : '') : Number(e.target.value))} />
@@ -148,7 +148,7 @@ function Editor({ cfg, set, estimate }) {
 }
 
 // --- resultados -------------------------------------------------------------------------------
-function Stat({ label, value, cls, sub }) {
+export function Stat({ label, value, cls, sub }) {
   return (
     <div className="stat">
       <span className="muted small">{label}</span>

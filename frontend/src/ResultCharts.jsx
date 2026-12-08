@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts'
 import { getJSON } from './api.js'
 
-const THEME = {
+export const THEME = {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: 12 },
   grid: { vertLines: { color: '#1e222d' }, horzLines: { color: '#1e222d' } },
   crosshair: { mode: CrosshairMode.Normal },
@@ -87,6 +87,11 @@ export function EquityCharts({ result }) {
       priceFormat: { type: 'price', precision: 2, minMove: 0.01 } })
     eq.setData(e.time.map((t, i) => ({ time: t, value: e.equity[i] })))
     eq.createPriceLine({ price: result.summary.initial, color: '#787b86', lineStyle: LineStyle.Dashed, lineWidth: 1, title: 'inversión' })
+    if (e.buy_hold) {
+      const bh = c1.addLineSeries({ color: '#f0b90b', lineWidth: 1, lineStyle: LineStyle.Dotted, priceLineVisible: false,
+        lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 } })
+      bh.setData(e.time.map((t, i) => ({ time: t, value: e.buy_hold[i] })))
+    }
     c1.timeScale().fitContent()
     const c2 = createChart(box2.current, { ...THEME, autoSize: true })
     const dd = c2.addAreaSeries({ lineColor: '#f23645', topColor: 'rgba(242,54,69,0.02)', bottomColor: 'rgba(242,54,69,0.35)', lineWidth: 1,
@@ -101,7 +106,7 @@ export function EquityCharts({ result }) {
   }, [result])
   return (
     <div>
-      <p className="muted small">Capital (USDT): incluye la ganancia o pérdida de la posición abierta.</p>
+      <p className="muted small">Capital (USDT): incluye la ganancia o pérdida de la posición abierta.{result.equity.buy_hold ? ' La línea amarilla punteada es «comprar y mantener» DOGE sin apalancamiento.' : ''}</p>
       <div ref={box} className="chart-box" />
       <p className="muted small">Drawdown (% de caída desde el máximo anterior)</p>
       <div ref={box2} className="chart-box short" />

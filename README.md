@@ -57,6 +57,17 @@ En la pestaña **Bots de grid**:
 
 Los bots se guardan en `%APPDATA%\Backtester\bots` y se pueden editar, duplicar y volver a probar. Las reglas exactas de la simulación están en [`docs/MOTOR_GRID.md`](docs/MOTOR_GRID.md).
 
+## Uso: estrategias (modo manual)
+
+En la pestaña **Estrategias**:
+1. Pulsa **＋ Nueva estrategia** y elige las fechas, la temporalidad de las señales y si opera long, short o ambos.
+2. Agrega hasta 5 indicadores (EMA, SMA, RSI, Bollinger, MACD, Estocástico, ATR, VWAP, ADX/DMI, Volumen); se puede repetir el mismo tipo con otros periodos.
+3. Arma las reglas en los 4 grupos (entrada/salida long y short) con condiciones Y/O: «es mayor que», «es menor que», «cruza hacia arriba», «cruza hacia abajo» y «está entre», comparando contra un número, el precio u otro indicador.
+4. Define el capital, el apalancamiento, el tamaño de cada operación y, si quieres, stop loss, take profit y trailing stop (en %, puntos o veces el ATR).
+5. Pulsa **▶ Correr estrategia**. Verás el resumen al estilo de TradingView (beneficio neto, factor de beneficio, aciertos, drawdown, Sharpe, comparación con comprar y mantener), el desglose long/short, la curva de capital, el gráfico con los indicadores y la lista de operaciones (clic para verla en el gráfico, exportable a CSV).
+
+Las estrategias se guardan por nombre en `%APPDATA%\Backtester\estrategias`. Las reglas exactas (señal al cierre y ejecución en la apertura siguiente, SL/TP con velas de 1 s, liquidación, funding) están en [`docs/MOTOR_ESTRATEGIAS.md`](docs/MOTOR_ESTRATEGIAS.md).
+
 La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
 ## Desarrollo
@@ -121,7 +132,8 @@ El proceso:
 
 ```
 backend/backtester/        paquete Python: API, lanzador
-backend/backtester/engine/ motor de backtest (bot de grid)
+backend/backtester/engine/ motor de backtest (bot de grid y estrategias por señales)
+backend/backtester/ta/     indicadores con las fórmulas de TradingView
 backend/backtester/data/   gestor de datos: descarga, verificación, almacenamiento binario, índice, resampling
 backend/backtester/tools/  herramientas (validación del resampling)
 backend/tests/        pruebas automáticas (pytest)

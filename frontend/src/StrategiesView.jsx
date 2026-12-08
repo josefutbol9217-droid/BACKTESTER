@@ -1,0 +1,608 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createChart, LineStyle } from 'lightweight-charts'
+import { getJSON, sendJSON } from './api.js'
+import { fmtDur, todayIso } from './format.js'
+import { Field, NumInput, Stat } from './BotsView.jsx'
+import { EquityCharts, THEME } from './ResultCharts.jsx'
+
+const usd = (v, d = 2) => (v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }))
+const num = (v, d = 5) => (v == null ? '—' : v.toLocaleString('es-ES', { maximumFractionDigits: d }))
+const pct = (v, d = 2) => (v == null ? '—' : `${v >= 0 ? '+' : ''}${v.toLocaleString('es-ES', { maximumFractionDigits: d })} %`)
+const utc = (s) => new Date(s * 1000).toISOString().replace('T', ' ').slice(0, 16)
+const signCls = (v) => (v > 0 ? 'ok' : v < 0 ? 'neg' : '')
+const COLORS = ['#2962ff', '#f0b90b', '#e040fb', '#00bcd4', '#ff9800', '#8bc34a', '#f06292', '#9575cd']
+const GROUP_HELP = {
+  long_entry: 'Si se cumple al cierre de una vela, compra (long) en la apertura de la siguiente.',
+  long_exit: 'Cierra el long en la apertura siguiente. Vacío: el long solo sale por SL/TP/trailing o por una entrada short.',
+  short_entry: 'Si se cumple al cierre de una vela, vende (short) en la apertura de la siguiente.',
+  short_exit: 'Cierra el short en la apertura siguiente. Vacío: solo sale por SL/TP/trailing o por una entrada long.',
+}
+const DIST_LABEL = { no: 'No usar', pct: '%', puntos: 'Puntos', atr: '× ATR' }
+const DIST_HINT = { pct: '% del precio de entrada.', puntos: 'Distancia en precio (USDT por DOGE).', atr: 'Múltiplos del ATR de la vela de la señal.' }
+
+// --- valores de una condición ----------------------------------------------------------------------
+function operandKey(op) {
+  if (!op) return 'num'
+  if (op.kind === 'ind') return `ind:${op.ind}:${op.line}`
+  if (op.kind === 'price') return `price:${op.field}`
+  return 'num'
+}
+
+function OperandPicker({ value, onChange, cat, indicators, allowNum = true }) {
+  const key = operandKey(value)
+  const pick = (k) => {
+    if (k === 'num') onChange({ kind: 'num', value: value?.kind === 'num' ? value.value : 0 })
+    else if (k.startsWith('price:')) onChange({ kind: 'price', field: k.slice(6) })
+    else { const [, ind, line] = k.split(':'); onChange({ kind: 'ind', ind, line }) }
+  }
+  return (
+    <span className="operand">
+      <select value={key} onChange={(e) => pick(e.target.value)}>
+        {allowNum && <option value="num">Número…</option>}
+        <optgroup label="Indicadores">
+          {indicators.map((ind) => cat.indicators[ind.type].lines.map(([l, label]) => (
+            <option key={`${ind.id}:${l}`} value={`ind:${ind.id}:${l}`}>{ind.id} · {label}</option>
+          )))}
+        </optgroup>
+        <optgroup label="Precio">
+          {Object.entries(cat.price_fields).map(([k, label]) => <option key={k} value={`price:${k}`}>{label}</option>)}
+        </optgroup>
+      </select>
+      {key === 'num' && <input type="number" step="any" className="num-in" value={value?.value ?? ''}
+        onChange={(e) => onChange({ kind: 'num', value: e.target.value === '' ? '' : Number(e.target.value) })} />}
+    </span>
+  )
+}
+
+function RuleGroup({ name, grp, set, cat, indicators, disabled }) {
+  const conds = grp.conds
+  const setCond = (i, c) => set({ ...grp, conds: conds.map((x, j) => (j === i ? c : x)) })
+  const firstInd = indicators[0]
+  const blank = () => ({
+    left: firstInd ? { kind: 'ind', ind: firstInd.id, line: cat.indicators[firstInd.type].lines[0][0] } : { kind: 'price', field: 'close' },
+    op: 'mayor', right: { kind: 'num', value: 0 },
+  })
+  return (
+    <div className={`rule-group ${disabled ? 'off' : ''}`}>
+      <div className="row space wrap">
+        <b>{cat.groups[name]}</b>
+        {conds.length > 1 && (
+          <select value={grp.logic} onChange={(e) => set({ ...grp, logic: e.target.value })}>
+            <option value="y">Se cumplen TODAS (Y)</option>
+            <option value="o">Se cumple ALGUNA (O)</option>
+          </select>
+        )}
+      </div>
+      <small className="muted">{disabled ? 'No se usa con la dirección elegida.' : GROUP_HELP[name]}</small>
+      {conds.map((c, i) => (
+        <div key={i} className="cond">
+          {i > 0 && <span className="logic-tag">{grp.logic === 'y' ? 'Y' : 'O'}</span>}
+          <OperandPicker value={c.left} onChange={(v) => setCond(i, { ...c, left: v })} cat={cat} indicators={indicators} allowNum={false} />
+          <select value={c.op} onChange={(e) => setCond(i, { ...c, op: e.target.value, right2: e.target.value === 'entre' ? (c.right2 ?? { kind: 'num', value: 0 }) : undefined })}>
+            {Object.entries(cat.operators).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+          <OperandPicker value={c.right} onChange={(v) => setCond(i, { ...c, right: v })} cat={cat} indicators={indicators} />
+          {c.op === 'entre' && <><span className="muted">y</span><OperandPicker value={c.right2} onChange={(v) => setCond(i, { ...c, right2: v })} cat={cat} indicators={indicators} /></>}
+          <button className="link neg" title="Quitar condición" onClick={() => set({ ...grp, conds: conds.filter((_, j) => j !== i) })}>✕</button>
+        </div>
+      ))}
+      {conds.length < cat.max_conditions && <button className="btn small" onClick={() => set({ ...grp, conds: [...conds, blank()] })}>＋ Condición</button>}
+    </div>
+  )
+}
+
+function IndicatorCard({ ind, set, remove, cat }) {
+  const spec = cat.indicators[ind.type]
+  const changeType = (type) => {
+    const params = {}
+    cat.indicators[type].params.forEach((p) => { params[p.key] = p.default })
+    set({ ...ind, type, params })
+  }
+  return (
+    <div className="ind-card">
+      <div className="row space">
+        <span className="ind-id">{ind.id}</span>
+        <select value={ind.type} onChange={(e) => changeType(e.target.value)}>
+          {Object.entries(cat.indicators).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+        </select>
+        <button className="link neg" title="Quitar indicador" onClick={remove}>✕</button>
+      </div>
+      <div className="ind-params">
+        {spec.params.map((p) => (
+          <label key={p.key} className="small">
+            {p.label}
+            {p.kind === 'source' ? (
+              <select value={ind.params[p.key] ?? p.default} onChange={(e) => set({ ...ind, params: { ...ind.params, [p.key]: e.target.value } })}>
+                {cat.sources.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            ) : (
+              <input type="number" step={p.kind === 'int' ? 1 : 'any'} min={p.min} max={p.max} value={ind.params[p.key] ?? p.default}
+                onChange={(e) => set({ ...ind, params: { ...ind.params, [p.key]: e.target.value === '' ? '' : Number(e.target.value) } })} />
+            )}
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function DistField({ label, mode, value, onMode, onValue, hint }) {
+  return (
+    <Field label={label} hint={[hint, DIST_HINT[mode]].filter(Boolean).join(' ')}>
+      <div className="row gap">
+        <select value={mode} onChange={(e) => onMode(e.target.value)}>
+          {Object.entries(DIST_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </select>
+        {mode !== 'no' && <NumInput value={value} onChange={onValue} />}
+      </div>
+    </Field>
+  )
+}
+
+function Editor({ cfg, set, cat }) {
+  const f = (k) => (v) => set({ ...cfg, [k]: v })
+  const inds = cfg.indicators
+  const nextId = () => { for (let i = 1; ; i++) if (!inds.some((x) => x.id === `i${i}`)) return `i${i}` }
+  const addInd = () => set({ ...cfg, indicators: [...inds, { id: nextId(), type: 'rsi', params: { length: 14, source: 'close' } }] })
+  const setInd = (i, v) => set({ ...cfg, indicators: inds.map((x, j) => (j === i ? v : x)) })
+  const removeInd = (i) => {
+    const id = inds[i].id
+    const uses = (op) => op?.kind === 'ind' && op.ind === id
+    const rules = {}
+    for (const [g, grp] of Object.entries(cfg.rules)) rules[g] = { ...grp, conds: grp.conds.filter((c) => !uses(c.left) && !uses(c.right) && !uses(c.right2)) }
+    set({ ...cfg, indicators: inds.filter((_, j) => j !== i), rules })
+  }
+  const setGroup = (g) => (v) => set({ ...cfg, rules: { ...cfg.rules, [g]: v } })
+  const usesAtr = [cfg.sl_mode, cfg.tp_mode, cfg.trail_mode].includes('atr')
+  return (
+    <div className="editor">
+      <div className="form-grid">
+        <Field label="Nombre de la estrategia"><input type="text" value={cfg.name} onChange={(e) => f('name')(e.target.value)} /></Field>
+        <Field label="Desde (UTC)"><input type="date" value={cfg.start} max={todayIso()} onChange={(e) => f('start')(e.target.value)} /></Field>
+        <Field label="Hasta (incluido)"><input type="date" value={cfg.end} max={todayIso()} onChange={(e) => f('end')(e.target.value)} /></Field>
+        <Field label="Temporalidad de las señales">
+          <select value={cfg.timeframe} onChange={(e) => f('timeframe')(e.target.value)}>
+            {cat.timeframes.map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </Field>
+        <Field label="Operar">
+          <select value={cfg.direction} onChange={(e) => f('direction')(e.target.value)}>
+            <option value="ambos">Long y short</option>
+            <option value="long">Solo long</option>
+            <option value="short">Solo short</option>
+          </select>
+        </Field>
+      </div>
+
+      <h4>Indicadores ({inds.length} de {cat.max_indicators})</h4>
+      <div className="ind-list">
+        {inds.map((ind, i) => <IndicatorCard key={ind.id} ind={ind} cat={cat} set={(v) => setInd(i, v)} remove={() => removeInd(i)} />)}
+        {inds.length < cat.max_indicators && <button className="btn small" onClick={addInd}>＋ Indicador</button>}
+      </div>
+
+      <h4>Reglas</h4>
+      <p className="muted small">Las condiciones se revisan al cierre de cada vela y la orden se ejecuta en la apertura de la vela siguiente (a mercado).</p>
+      <div className="rules-grid">
+        {Object.keys(cat.groups).map((g) => (
+          <RuleGroup key={g} name={g} grp={cfg.rules[g]} set={setGroup(g)} cat={cat} indicators={inds}
+            disabled={(cfg.direction === 'long' && g.startsWith('short')) || (cfg.direction === 'short' && g.startsWith('long'))} />
+        ))}
+      </div>
+
+      <h4>Capital y riesgo</h4>
+      <div className="form-grid">
+        <Field label="Capital inicial (USDT)"><NumInput value={cfg.capital} onChange={f('capital')} /></Field>
+        <Field label="Apalancamiento (x)" hint="Margen aislado: si se liquida, se pierde el margen de esa operación."><NumInput value={cfg.leverage} onChange={f('leverage')} /></Field>
+        <Field label="Tamaño de cada operación" hint={{ pct: 'Margen = este % del capital del momento (× apalancamiento = tamaño).', usdt: 'Margen fijo en USDT por operación.', doge: 'Cantidad fija de DOGE por operación.' }[cfg.size_mode]}>
+          <div className="row gap">
+            <select value={cfg.size_mode} onChange={(e) => f('size_mode')(e.target.value)}>
+              <option value="pct">% capital</option>
+              <option value="usdt">USDT</option>
+              <option value="doge">DOGE</option>
+            </select>
+            <NumInput value={cfg.size_value} onChange={f('size_value')} />
+          </div>
+        </Field>
+        <DistField label="Stop loss" mode={cfg.sl_mode} value={cfg.sl_value} onMode={f('sl_mode')} onValue={f('sl_value')} hint="Orden stop a mercado (taker)." />
+        <DistField label="Take profit" mode={cfg.tp_mode} value={cfg.tp_value} onMode={f('tp_mode')} onValue={f('tp_value')} />
+        <DistField label="Trailing stop" mode={cfg.trail_mode} value={cfg.trail_value} onMode={f('trail_mode')} onValue={f('trail_value')} hint="Sigue al mejor precio desde la entrada a esta distancia." />
+        {usesAtr && <Field label="Periodo del ATR" hint="ATR de la vela de la señal."><NumInput value={cfg.atr_length} step="1" onChange={f('atr_length')} /></Field>}
+      </div>
+
+      <details className="advanced">
+        <summary>Avanzado: comisiones, llenado y datos</summary>
+        <div className="form-grid">
+          <Field label="Comisión maker (%)" hint="Take profit como orden límite."><NumInput value={cfg.fee_maker_pct} onChange={f('fee_maker_pct')} /></Field>
+          <Field label="Comisión taker (%)" hint="Entradas, salidas por señal, stops y liquidaciones."><NumInput value={cfg.fee_taker_pct} onChange={f('fee_taker_pct')} /></Field>
+          <Field label="Deslizamiento a mercado (%)"><NumInput value={cfg.slippage_pct} onChange={f('slippage_pct')} /></Field>
+          <Field label="Take profit como">
+            <select value={cfg.tp_limit ? '1' : '0'} onChange={(e) => f('tp_limit')(e.target.value === '1')}>
+              <option value="1">Orden límite (maker, sin deslizamiento)</option>
+              <option value="0">Orden a mercado (taker)</option>
+            </select>
+          </Field>
+          {cfg.tp_limit && (
+            <Field label="El TP límite se llena">
+              <select value={cfg.tp_fill} onChange={(e) => f('tp_fill')(e.target.value)}>
+                <option value="cruce">Conservador: el precio lo pasa 1 tick</option>
+                <option value="toque">Optimista: basta con tocarlo</option>
+              </select>
+            </Field>
+          )}
+          <Field label="Funding">
+            <select value={cfg.funding ? '1' : '0'} onChange={(e) => f('funding')(e.target.value === '1')}>
+              <option value="1">Cobrar/pagar funding</option>
+              <option value="0">Ignorar el funding</option>
+            </select>
+          </Field>
+          <Field label="Margen de mantenimiento (%)"><NumInput value={cfg.mmr_pct} onChange={f('mmr_pct')} /></Field>
+          <Field label="Dentro de cada vela" hint="Con 1 s el SL/TP se resuelve con el orden real de los precios. Sin 1 s es más rápido pero menos preciso.">
+            <select value={cfg.use_1s ? '1' : '0'} onChange={(e) => f('use_1s')(e.target.value === '1')}>
+              <option value="1">Usar velas de 1 s cuando existan</option>
+              <option value="0">Usar solo velas de 1 m</option>
+            </select>
+          </Field>
+          <Field label="Al final de la prueba">
+            <select value={cfg.close_at_end ? '1' : '0'} onChange={(e) => f('close_at_end')(e.target.value === '1')}>
+              <option value="1">Cerrar la posición a mercado</option>
+              <option value="0">Dejarla abierta (cuenta como no realizada)</option>
+            </select>
+          </Field>
+          <Field label="Tick (mínimo cambio de precio)"><NumInput value={cfg.tick} onChange={f('tick')} /></Field>
+          <Field label="Paso de cantidad (DOGE)"><NumInput value={cfg.qty_step} onChange={f('qty_step')} /></Field>
+        </div>
+      </details>
+    </div>
+  )
+}
+
+// --- resultados --------------------------------------------------------------------------------------
+function Summary({ r }) {
+  const s = r.summary
+  const a = s.all
+  const vs = s.pnl - s.buy_hold_pnl
+  return (
+    <>
+      <div className={`verdict ${s.profitable ? 'good' : 'bad'}`}>
+        {s.profitable ? '✔ Rentable' : '✖ No rentable'}
+        <span> · {pct(s.pnl_pct)} ({usd(s.pnl)} USDT) en {num(s.days, 1)} días · {num(a.trades, 0)} operaciones</span>
+      </div>
+      <div className="stats-grid">
+        <Stat label="Beneficio neto" value={`${usd(s.pnl)} USDT`} cls={signCls(s.pnl)} sub={pct(s.pnl_pct)} />
+        <Stat label="Operaciones" value={num(a.trades, 0)} sub={`${num(a.wins, 0)} ganadoras · ${num(a.losses, 0)} perdedoras`} />
+        <Stat label="Porcentaje de aciertos" value={a.win_rate == null ? '—' : `${num(a.win_rate, 1)} %`} />
+        <Stat label="Factor de beneficio" value={a.profit_factor == null ? (a.gross_profit > 0 ? '∞' : '—') : num(a.profit_factor, 3)} sub="ganancias brutas ÷ pérdidas brutas" />
+        <Stat label="Drawdown máximo" value={`${num(s.max_dd_pct, 2)} %`} cls="neg" sub={`${usd(s.max_dd)} USDT (dentro de la vela)`} />
+        <Stat label="Operación promedio" value={`${usd(a.avg_trade)} USDT`} cls={signCls(a.avg_trade)} />
+        <Stat label="Ganancia prom. / pérdida prom." value={`${usd(a.avg_win)} / ${usd(a.avg_loss)}`} sub={a.win_loss_ratio == null ? null : `relación ${num(a.win_loss_ratio, 2)}`} />
+        <Stat label="Mayor ganancia / mayor pérdida" value={`${usd(a.largest_win)} / ${usd(a.largest_loss)}`} />
+        <Stat label="Ratio de Sharpe" value={num(s.sharpe, 3)} sub={`Sortino ${num(s.sortino, 3)} · mensual`} />
+        <Stat label="Comprar y mantener" value={pct(s.buy_hold_pct)} cls={signCls(s.buy_hold_pct)}
+          sub={`la estrategia ${vs >= 0 ? 'le gana' : 'pierde'} por ${usd(Math.abs(vs))} USDT`} />
+        <Stat label="Capital final" value={`${usd(s.final)} USDT`} sub={`inicial ${usd(s.initial)}`} />
+        <Stat label="Comisiones · funding" value={`−${usd(s.fees)} · ${usd(s.funding)}`} sub="USDT" />
+        <Stat label="Tiempo en el mercado" value={`${num(s.time_in_market_pct, 1)} %`} sub={a.avg_bars == null ? null : `${num(a.avg_bars, 1)} velas por operación`} />
+        <Stat label="Rendimiento anual (simple)" value={pct(s.apr_pct, 1)} cls={signCls(s.apr_pct)} />
+        <Stat label="Datos usados" value={`${num(s.bars, 0)} velas de ${r.config.timeframe}`}
+          sub={`dentro de la vela: ${num(s.days_1s, 0)} días en 1 s · ${num(s.days_1m, 0)} en 1 m · ${num(s.elapsed_s, 1)} s`} />
+      </div>
+      {Object.keys(s.exit_reasons).length > 0 && (
+        <p className="small muted">Salidas: {Object.entries(s.exit_reasons).map(([k, v]) => `${k} ${v}`).join(' · ')}</p>
+      )}
+      {s.open_at_end && (
+        <p className="small muted">Al final había un {s.open_at_end.side} abierto ({num(s.open_at_end.qty, 0)} DOGE, no realizado {usd(s.open_at_end.unrealized)} USDT){s.closed_at_end ? ': se cerró a mercado.' : '.'}</p>
+      )}
+      {r.warnings.length > 0 && <ul className="warn small">{r.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+      <SideTable s={s} />
+    </>
+  )
+}
+
+function SideTable({ s }) {
+  const rows = [
+    ['Beneficio neto (USDT)', (x) => usd(x.net), (x) => signCls(x.net)],
+    ['Operaciones', (x) => num(x.trades, 0)],
+    ['Aciertos', (x) => (x.win_rate == null ? '—' : `${num(x.win_rate, 1)} %`)],
+    ['Factor de beneficio', (x) => (x.profit_factor == null ? '—' : num(x.profit_factor, 3))],
+    ['Ganancias brutas', (x) => usd(x.gross_profit)],
+    ['Pérdidas brutas', (x) => usd(x.gross_loss)],
+    ['Operación promedio', (x) => usd(x.avg_trade)],
+    ['Ganancia promedio', (x) => usd(x.avg_win)],
+    ['Pérdida promedio', (x) => usd(x.avg_loss)],
+    ['Mayor ganancia', (x) => usd(x.largest_win)],
+    ['Mayor pérdida', (x) => usd(x.largest_loss)],
+    ['Velas por operación', (x) => num(x.avg_bars, 1)],
+    ['Comisiones', (x) => usd(x.fees)],
+    ['Funding', (x) => usd(x.funding)],
+  ]
+  return (
+    <table className="tbl small side-tbl">
+      <thead><tr><th></th><th>Todas</th><th>Long</th><th>Short</th></tr></thead>
+      <tbody>
+        {rows.map(([label, fn, cls]) => (
+          <tr key={label}><td className="muted">{label}</td>
+            {[s.all, s.long, s.short].map((x, i) => <td key={i} className={cls ? cls(x) : ''}>{fn(x)}</td>)}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+// Velas de la estrategia con sus indicadores y operaciones; se centra en la operación elegida.
+function TradeChart({ sid, focus, version }) {
+  const box = useRef(null)
+  const box2 = useRef(null)
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    const q = focus ? `?center=${focus.entry_time}&limit=600` : '?limit=600'
+    getJSON(`/api/strategies/${sid}/chart${q}`).then(setData).catch(() => setData({ available: false }))
+  }, [sid, focus?.n, version])
+
+  const osc = data?.available ? data.lines.filter((l) => !l.overlay) : []
+  useEffect(() => {
+    if (!data?.available) return
+    const chart = createChart(box.current, { ...THEME, autoSize: true })
+    const series = chart.addCandlestickSeries({
+      upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645',
+      priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
+    })
+    const T = data.time
+    series.setData(T.map((t, i) => ({ time: t, open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i] })))
+    const lineData = (vals) => T.map((t, i) => (vals[i] == null ? { time: t } : { time: t, value: vals[i] }))
+    data.lines.forEach((l, k) => {
+      if (!l.overlay) return
+      const s = chart.addLineSeries({ color: COLORS[k % COLORS.length], lineWidth: 1, priceLineVisible: false, lastValueVisible: false, title: l.label })
+      s.setData(lineData(l.values))
+    })
+    const barOf = (t) => { let j = T.findIndex((x) => x > t); j = j === -1 ? T.length - 1 : Math.max(0, j - 1); return T[j] }
+    const marks = []
+    for (const tr of data.trades) {
+      const sel = focus && tr.n === focus.n
+      if (tr.entry_time >= T[0]) marks.push({ time: barOf(tr.entry_time), position: tr.side === 'long' ? 'belowBar' : 'aboveBar',
+        color: tr.side === 'long' ? '#089981' : '#f23645', shape: tr.side === 'long' ? 'arrowUp' : 'arrowDown', text: sel ? `#${tr.n} ${tr.side}` : `${tr.n}` })
+      if (tr.exit_time <= T[T.length - 1] + 1) marks.push({ time: barOf(tr.exit_time), position: tr.side === 'long' ? 'aboveBar' : 'belowBar',
+        color: tr.pnl >= 0 ? '#26a69a' : '#ef5350', shape: 'circle', text: sel ? `${tr.reason} ${usd(tr.pnl)}` : '' })
+    }
+    marks.sort((a, b) => a.time - b.time)
+    series.setMarkers(marks)
+    if (focus) {
+      series.createPriceLine({ price: focus.entry_price, color: '#2962ff', lineWidth: 1, lineStyle: LineStyle.Dashed, title: `entrada #${focus.n}` })
+      series.createPriceLine({ price: focus.exit_price, color: focus.pnl >= 0 ? '#26a69a' : '#ef5350', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'salida' })
+    }
+    let c2 = null
+    if (osc.length) {
+      c2 = createChart(box2.current, { ...THEME, autoSize: true })
+      osc.forEach((l) => {
+        const k = data.lines.indexOf(l)
+        const s = c2.addLineSeries({ color: COLORS[k % COLORS.length], lineWidth: 1, priceLineVisible: false, title: l.label })
+        s.setData(lineData(l.values))
+      })
+      const sync = (to) => (r) => r && to.timeScale().setVisibleLogicalRange(r)
+      chart.timeScale().subscribeVisibleLogicalRangeChange(sync(c2))
+      c2.timeScale().subscribeVisibleLogicalRangeChange(sync(chart))
+    }
+    if (focus) {
+      const i0 = Math.max(0, T.findIndex((t) => t >= focus.entry_time) - 40)
+      let i1 = T.findIndex((t) => t > focus.exit_time)
+      i1 = i1 === -1 ? T.length - 1 : Math.min(T.length - 1, i1 + 40)
+      chart.timeScale().setVisibleLogicalRange({ from: i0, to: i1 })
+    } else chart.timeScale().fitContent()
+    return () => { chart.remove(); c2?.remove() }
+  }, [data])
+
+  if (data && !data.available) return <p className="muted small">No hay velas para dibujar este periodo.</p>
+  return (
+    <div>
+      <p className="muted small">
+        {focus ? `Operación #${focus.n}: ${focus.side} del ${utc(focus.entry_time)} al ${utc(focus.exit_time)} UTC (${focus.reason}).` : 'Últimas velas de la prueba.'}
+        {' '}Haz clic en una operación de la lista para verla aquí. Velas de {data?.tf ?? '…'}.
+      </p>
+      <div ref={box} className="chart-box" />
+      {osc.length > 0 && <div ref={box2} className="chart-box short" />}
+    </div>
+  )
+}
+
+function Trades({ sid, total, onPick, picked }) {
+  const [page, setPage] = useState(0)
+  const [side, setSide] = useState('')
+  const [flagged, setFlagged] = useState(false)
+  const [data, setData] = useState(null)
+  const [exp, setExp] = useState(null)
+  const PER = 100
+  useEffect(() => {
+    getJSON(`/api/strategies/${sid}/trades?offset=${page * PER}&limit=${PER}${side ? `&side=${side}` : ''}${flagged ? '&flagged=true' : ''}`).then(setData)
+  }, [sid, page, side, flagged, total])
+  const pages = data ? Math.max(1, Math.ceil(data.total / PER)) : 1
+  const doExport = async () => {
+    setExp(null)
+    try { setExp({ ok: (await sendJSON(`/api/strategies/${sid}/export`)).path }) } catch (e) { setExp({ err: e.message }) }
+  }
+  return (
+    <section className="card">
+      <div className="row space wrap">
+        <h3>Lista de operaciones ({num(data?.total ?? total, 0)})</h3>
+        <div className="row gap">
+          <select value={side} onChange={(e) => { setSide(e.target.value); setPage(0) }}>
+            <option value="">Long y short</option><option value="long">Solo long</option><option value="short">Solo short</option>
+          </select>
+          <label className="small"><input type="checkbox" checked={flagged} onChange={(e) => { setFlagged(e.target.checked); setPage(0) }} /> solo marcadas ⚠</label>
+          <button className="btn small" onClick={doExport}>⇩ Exportar CSV</button>
+        </div>
+      </div>
+      {exp?.ok && <p className="ok small">Guardado en: {exp.ok} <button className="link" onClick={() => sendJSON(`/api/bots/${sid}/open-export-folder`)}>abrir carpeta</button></p>}
+      {exp?.err && <p className="warn small">{exp.err}</p>}
+      <table className="tbl small clickable">
+        <thead><tr><th>#</th><th>Lado</th><th>Entrada (UTC)</th><th>Precio</th><th>Salida (UTC)</th><th>Precio</th><th>DOGE</th><th>Resultado</th><th>% margen</th><th>Máx. a favor / en contra</th><th>Velas</th><th>Motivo</th><th>Acumulado</th></tr></thead>
+        <tbody>
+          {data?.rows.map((r) => (
+            <tr key={r.n} className={picked === r.n ? 'picked' : ''} onClick={() => onPick(r)} title={r.notes || 'Ver en el gráfico'}>
+              <td className="muted">{r.n}{r.flagged && <span className="warn"> ⚠</span>}</td>
+              <td className={r.side === 'long' ? 'ok' : 'neg'}>{r.side}</td>
+              <td>{utc(r.entry_time)}</td><td>{num(r.entry_price, 6)}</td>
+              <td>{utc(r.exit_time)}</td><td>{num(r.exit_price, 6)}</td>
+              <td>{num(r.qty, 0)}</td>
+              <td className={signCls(r.pnl)}>{usd(r.pnl)}</td>
+              <td className={signCls(r.pnl)}>{pct(r.pnl_pct)}</td>
+              <td><span className="ok">{usd(r.runup)}</span> / <span className="neg">{usd(r.drawdown)}</span></td>
+              <td>{r.bars}</td><td>{r.reason}</td>
+              <td className={signCls(r.cum_pnl)}>{usd(r.cum_pnl)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {pages > 1 && (
+        <div className="row gap pager">
+          <button className="btn small" disabled={page === 0} onClick={() => setPage(0)}>«</button>
+          <button className="btn small" disabled={page === 0} onClick={() => setPage(page - 1)}>‹</button>
+          <span className="small">Página {page + 1} de {pages}</span>
+          <button className="btn small" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}>›</button>
+          <button className="btn small" disabled={page >= pages - 1} onClick={() => setPage(pages - 1)}>»</button>
+        </div>
+      )}
+    </section>
+  )
+}
+
+// --- pantalla ------------------------------------------------------------------------------------------
+export default function StrategiesView() {
+  const [cat, setCat] = useState(null)
+  const [list, setList] = useState([])
+  const [sel, setSel] = useState(null)
+  const [cfg, setCfg] = useState(null)
+  const [saved, setSaved] = useState(null)
+  const [job, setJob] = useState(null)
+  const [result, setResult] = useState(null)
+  const [focus, setFocus] = useState(null)
+  const [err, setErr] = useState(null)
+  const [check, setCheck] = useState(null)
+  const chartRef = useRef(null)
+  const timer = useRef(null)
+
+  const loadList = useCallback(() => getJSON('/api/strategies').then(setList).catch((e) => setErr(e.message)), [])
+  useEffect(() => {
+    getJSON('/api/strategies/catalog').then(setCat).catch((e) => setErr(e.message))
+    loadList()
+    getJSON('/api/backtest/job').then((j) => j && setJob(j))
+  }, [])
+
+  const open = async (id) => {
+    setErr(null); setResult(null); setFocus(null); setSel(id)
+    if (id === 'nueva') {
+      const d = await getJSON('/api/strategies/defaults')
+      setCfg(d); setSaved(null)
+      return
+    }
+    const s = await getJSON(`/api/strategies/${id}`)
+    setCfg(s.config); setSaved(s.config)
+    setResult(await getJSON(`/api/strategies/${id}/result`))
+  }
+  useEffect(() => { if (!sel && list.length) open(list[0].id); else if (!sel && !list.length && cat) open('nueva') }, [list, cat])
+
+  // revisión en vivo de la configuración (errores antes de guardar)
+  useEffect(() => {
+    if (!cfg) return
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      sendJSON('/api/strategies/validate', 'POST', { config: cfg }).then(() => setCheck(null)).catch((e) => setCheck(e.message))
+    }, 300)
+  }, [cfg])
+
+  useEffect(() => {
+    if (!job || job.state !== 'corriendo') return
+    const iv = setInterval(async () => {
+      const j = await getJSON('/api/backtest/job')
+      setJob(j)
+      if (j.state !== 'corriendo') {
+        clearInterval(iv)
+        loadList()
+        if (j.bot_id === sel && j.state === 'terminado') { setFocus(null); setResult(await getJSON(`/api/strategies/${sel}/result`)) }
+      }
+    }, 300)
+    return () => clearInterval(iv)
+  }, [job?.id, job?.state, sel])
+
+  const dirty = JSON.stringify(cfg) !== JSON.stringify(saved)
+  const save = async () => {
+    setErr(null)
+    try {
+      const s = sel === 'nueva'
+        ? await sendJSON('/api/strategies', 'POST', { config: cfg })
+        : await sendJSON(`/api/strategies/${sel}`, 'PUT', { config: cfg })
+      setSel(s.id); setCfg(s.config); setSaved(s.config)
+      loadList()
+      return s.id
+    } catch (e) { setErr(e.message); return null }
+  }
+  const saveAndRun = async () => {
+    const id = dirty || sel === 'nueva' ? await save() : sel
+    if (!id) return
+    try { setJob(await sendJSON(`/api/strategies/${id}/run`)) } catch (e) { setErr(e.message) }
+  }
+  const duplicate = () => { setSel('nueva'); setSaved(null); setResult(null); setCfg({ ...cfg, name: `${cfg.name} (copia)` }) }
+  const remove = async () => {
+    if (!confirm(`¿Borrar la estrategia «${cfg.name}» y su resultado?`)) return
+    try { await sendJSON(`/api/strategies/${sel}`, 'DELETE'); setSel(null); setCfg(null); setResult(null); loadList() } catch (e) { setErr(e.message) }
+  }
+  const pick = (r) => { setFocus(r); chartRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
+
+  const running = job?.state === 'corriendo'
+  if (!cat) return <div className="page"><p className="muted">Cargando…{err && <span className="warn"> {err}</span>}</p></div>
+  return (
+    <div className="bots">
+      <aside className="bot-list">
+        <button className="btn primary" onClick={() => open('nueva')}>＋ Nueva estrategia</button>
+        {list.map((b) => (
+          <button key={b.id} className={`bot-item ${sel === b.id ? 'active' : ''}`} onClick={() => open(b.id)}>
+            <span>{b.name} <small className="muted">{b.timeframe}</small></span>
+            {b.last && <small className={signCls(b.last.pnl_pct)}>{pct(b.last.pnl_pct, 1)}</small>}
+          </button>
+        ))}
+        <p className="muted small">Modo manual: indicadores + reglas, sin programar. Las estrategias se guardan en tu PC por nombre.</p>
+      </aside>
+      <div className="page bot-main">
+        {cfg && (
+          <section className="card">
+            <div className="row space wrap">
+              <h3>{sel === 'nueva' ? 'Nueva estrategia' : cfg.name} {dirty && sel !== 'nueva' && <span className="badge pausado">sin guardar</span>}</h3>
+              <div className="row gap">
+                {sel !== 'nueva' && <button className="btn small" onClick={duplicate}>Duplicar</button>}
+                {sel !== 'nueva' && <button className="btn small danger" onClick={remove}>Borrar</button>}
+              </div>
+            </div>
+            <Editor cfg={cfg} set={setCfg} cat={cat} />
+            {check && <p className="warn small">⚠ {check}</p>}
+            <div className="row gap actions-row">
+              <button className="btn" disabled={!dirty && sel !== 'nueva'} onClick={save}>Guardar</button>
+              <button className="btn primary" disabled={running || !!check} onClick={saveAndRun}>▶ Correr estrategia</button>
+              {err && <span className="warn">{err}</span>}
+            </div>
+          </section>
+        )}
+        {job && (job.state === 'corriendo' || (job.bot_id === sel && job.state !== 'terminado')) && (
+          <section className="card">
+            <div className="row space">
+              <h3>Backtest <span className={`badge ${job.state}`}>{job.state}</span></h3>
+              {running && <button className="btn danger small" onClick={async () => setJob(await sendJSON('/api/backtest/cancel'))}>✕ Cancelar</button>}
+            </div>
+            {running && <div className="bar"><div style={{ width: `${job.progress * 100}%` }} /></div>}
+            <p className={job.state === 'error' ? 'warn' : 'muted'}>{job.message} · {fmtDur(job.elapsed_s)}</p>
+          </section>
+        )}
+        {result && sel !== 'nueva' && (
+          <>
+            <section className="card">
+              <div className="row space"><h3>Resultado</h3><span className="muted small">{utc(result.summary.start_time)} → {utc(result.summary.end_time)} UTC</span></div>
+              {dirty && <p className="warn small">Cambiaste la configuración: este resultado es de la versión anterior. Pulsa «Correr estrategia».</p>}
+              <Summary r={result} />
+            </section>
+            <section className="card"><EquityCharts result={result} /></section>
+            <section className="card" ref={chartRef}><TradeChart sid={sel} focus={focus} version={result.saved} /></section>
+            <Trades sid={sel} total={result.n_trades} onPick={pick} picked={focus?.n} />
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

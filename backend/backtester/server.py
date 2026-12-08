@@ -52,6 +52,21 @@ def _grid_selftest() -> bool:
     return i == n and nf > 10 and st[K.S_CYCLES] > 0
 
 
+def _strategy_selftest() -> bool:
+    """Compila y ejecuta los indicadores y el motor de estrategias con velas inventadas."""
+    from .engine.strategy import StrategyConfig, run_strategy
+
+    n = 3000
+    k = np.arange(n)
+    c = 0.1 * np.exp(0.05 * np.sin(k / 40.0))
+    o = np.concatenate([[c[0]], c[:-1]])
+    bars = {"time": 1704067200000 + k.astype(np.int64) * 900_000, "open": o, "high": np.maximum(o, c) * 1.001,
+            "low": np.minimum(o, c) * 0.999, "close": c, "volume": np.ones(n)}
+    cfg = StrategyConfig(start="2024-01-01", end="2024-02-28", sl_mode="pct", sl_value=1, trail_mode="atr", trail_value=2)
+    res = run_strategy(None, cfg, bars=bars)
+    return res["summary"]["all"]["trades"] > 5
+
+
 def _numba_selftest() -> dict:
     """Compila y ejecuta una función con Numba para comprobar que funciona en esta PC."""
     t0 = time.perf_counter()
@@ -158,7 +173,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
         sec = trades_to_seconds(t, p, np.ones_like(p))
         m1 = resample(sec, 60_000)
         ok_data = int(sec["time"].shape[0]) == 600 and int(m1["time"].shape[0]) == 10
-        return {"ok": bool(ok_data and _grid_selftest())}
+        return {"ok": bool(ok_data and _grid_selftest() and _strategy_selftest())}
 
     @app.get("/api/demo/candles")
     def candles(n: int = 3000):

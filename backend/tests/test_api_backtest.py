@@ -83,3 +83,36 @@ def test_run_error_is_reported(client):
     client.post(f"/api/bots/{bid}/run")
     j = wait_job(client)
     assert j["state"] == "error" and "No hay velas" in j["error"]
+
+
+def test_strategy_crud_run_result_chart_export(client, tmp_path):
+    cat = client.get("/api/strategies/catalog").json()
+    assert "rsi" in cat["indicators"] and "cruza_arriba" in cat["operators"] and "15m" in cat["timeframes"]
+    cfg = client.get("/api/strategies/defaults").json()
+    cfg.update(name="Cruce", start="2024-01-01", end="2024-01-03", timeframe="1m", sl_mode="pct", sl_value=1)
+    s = client.post("/api/strategies", json={"config": cfg}).json()
+    sid = s["id"]
+    assert [x["name"] for x in client.get("/api/strategies").json()] == ["Cruce"]
+    bad = {**cfg, "rules": {}}
+    assert client.post("/api/strategies", json={"config": bad}).status_code == 400
+    assert client.post("/api/strategies/validate", json={"config": bad}).status_code == 400
+
+    assert client.get(f"/api/strategies/{sid}/result").json() is None
+    r = client.post(f"/api/strategies/{sid}/run")
+    assert r.status_code == 200, r.text
+    j = wait_job(client)
+    assert j["state"] == "terminado", j
+    assert j["kind"] == "estrategia"
+    res = client.get(f"/api/strategies/{sid}/result").json()
+    assert res["summary"]["all"]["trades"] > 0 and res["n_trades"] == res["summary"]["all"]["trades"]
+    page = client.get(f"/api/strategies/{sid}/trades?limit=5").json()
+    assert page["total"] == res["n_trades"] and len(page["rows"]) <= 5
+    t0 = page["rows"][0]["entry_time"]
+    ch = client.get(f"/api/strategies/{sid}/chart?center={t0}&limit=200").json()
+    assert ch["available"] and len(ch["time"]) == 200 and ch["time"][0] <= t0 <= ch["time"][-1]
+    assert {ln["label"] for ln in ch["lines"]} == {"i1 EMA", "i2 EMA"} and ch["trades"]
+    out = client.post(f"/api/strategies/{sid}/export").json()["path"]
+    text = open(out, encoding="utf-8-sig").read().splitlines()
+    assert text[0].startswith("n;lado;entrada_utc") and len(text) == res["n_trades"] + 1
+    assert client.delete(f"/api/strategies/{sid}").json()["ok"]
+    assert client.get(f"/api/strategies/{sid}").status_code == 404
