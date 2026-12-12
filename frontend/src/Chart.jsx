@@ -163,6 +163,19 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
       return c
     }
     const lineData = (vals) => T.map((t, i) => (vals[i] == null ? { time: t } : { time: t, value: vals[i] }))
+    // temporalidad mayor en diagonal: un punto en cada cierre de su vela y una línea recta inclinada hasta el siguiente
+    const diagonalData = (vals) => {
+      const pts = []
+      for (let i = 0; i < n; i++) if (vals[i] != null && (i === 0 || vals[i] !== vals[i - 1])) pts.push(i)
+      const out = T.map((t) => ({ time: t }))
+      for (let k = 0; k < pts.length; k++) {
+        const a = pts[k]
+        const b = k + 1 < pts.length ? pts[k + 1] : null
+        if (b == null) { for (let i = a; i < n && vals[i] != null; i++) out[i] = { time: T[i], value: vals[a] }; break }
+        for (let i = a; i < b; i++) out[i] = { time: T[i], value: vals[a] + (vals[b] - vals[a]) * (i - a) / (b - a) }
+      }
+      return out
+    }
     const addLines = (chart, it, priceScaleId) => {
       const st = it.ind.style ?? {}
       const type = it.ind.type
@@ -219,11 +232,11 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         const tf = keyTf(l.key)
         const secondary = tf && base !== it.lines[0]?.key.split('@')[0]
         const s = chart.addLineSeries({ color: l.color, lineWidth: st.width ?? (type === 'volumen' ? 1 : 2), priceScaleId, ...extra,
-          lineType: tf && tf !== data.tf ? LineType.WithSteps : LineType.Simple, lineStyle: secondary ? LineStyle.Dashed : LineStyle.Solid,
+          lineType: tf && tf !== data.tf && st.mtfDraw === 'escalones' ? LineType.WithSteps : LineType.Simple, lineStyle: secondary ? LineStyle.Dashed : LineStyle.Solid,
           priceLineVisible: false, lastValueVisible: type !== 'volumen', crosshairMarkerVisible: false, title: tf && !it.overlay ? tf : '',
           priceFormat: type === 'volumen' ? { type: 'volume' } : (it.overlay ? { type: 'price', precision: 5, minMove: 0.00001 }
             : ['macd', 'atr'].includes(type) ? { type: 'price', precision: 6, minMove: 0.000001 } : { type: 'price', precision: 2, minMove: 0.01 }) })
-        s.setData(lineData(l.values))
+        s.setData(tf && tf !== data.tf && st.mtfDraw !== 'escalones' ? diagonalData(l.values) : lineData(l.values))
         out.push(s)
       })
       if (out[0]) {
@@ -470,6 +483,14 @@ export function IndicatorSettings({ ind, catalog, timeframes = [], chartTf, onSa
                 </label>
               ))}
             </div>
+            <label className="modal-field">
+              <span>Dibujo de las temporalidades mayores</span>
+              <select value={style.mtfDraw ?? 'diagonal'} onChange={(e) => setStyle({ ...style, mtfDraw: e.target.value })}>
+                <option value="diagonal">Diagonal (une los cierres)</option>
+                <option value="escalones">Escalones</option>
+              </select>
+            </label>
+            <p className="muted small">Diagonal: une con una línea inclinada el valor de cada cierre (por ejemplo de 18:00 a 19:00 en 1 h) y las temporalidades menores se mueven dentro. Escalones: el valor se queda fijo hasta que cierra la siguiente vela.</p>
             {tfs.length > 0 && <button className="btn small" onClick={() => setTfs([])}>Quitar todas (usar la del gráfico)</button>}
           </div>
         )}
