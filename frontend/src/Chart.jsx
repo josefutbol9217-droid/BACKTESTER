@@ -106,7 +106,7 @@ export function indTitle(ind, catalog) {
 
 const fmt = (v) => (v == null ? '—' : Math.abs(v) >= 1000 ? v.toLocaleString('es-ES', { maximumFractionDigits: 0 }) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(4))
 
-function Legend({ items, hover, onToggle, onEdit, onRemove, ohlc }) {
+function Legend({ items, hover, onToggle, onEdit, onRemove, ohlc, maxId, onMax }) {
   return (
     <div className="legend">
       {ohlc}
@@ -117,6 +117,9 @@ function Legend({ items, hover, onToggle, onEdit, onRemove, ohlc }) {
           <span className="legend-btns">
             <button title={ind.style?.hidden ? 'Mostrar' : 'Ocultar'} onClick={() => onToggle(ind)}>{ind.style?.hidden ? '◌' : '◉'}</button>
             <button title="Configuración" onClick={() => onEdit(ind)}>⚙</button>
+            {onMax && !OVERLAY.has(ind.type) && (
+              <button title={maxId === ind.id ? 'Volver al gráfico (Esc)' : 'Ver solo este indicador en pantalla completa'} onClick={() => onMax(maxId === ind.id ? null : ind.id)}>{maxId === ind.id ? '🗗' : '⛶'}</button>
+            )}
             <button title="Quitar" onClick={() => onRemove(ind)}>✕</button>
           </span>
         </div>
@@ -132,6 +135,13 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
   const paneBoxes = useRef({})
   const range = useRef(null) // posición visible, contada desde la última vela
   const [hover, setHover] = useState(null)
+  const [maxId, setMaxId] = useState(null) // indicador en pantalla completa
+  useEffect(() => {
+    if (!maxId) return
+    const onKey = (e) => e.key === 'Escape' && setMaxId(null)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [maxId])
 
   const inds = layout?.indicators ?? []
   // valores por indicador (vienen del servidor alineados con las velas)
@@ -148,7 +158,8 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     return { ind, title: indTitle(ind, catalog), lines, color: (ind.tfs?.length ? '#d1d4dc' : color), overlay: OVERLAY.has(ind.type) }
   })
   const panes = items.filter((x) => !x.overlay)
-  const styleKey = JSON.stringify(inds.map((x) => [x.id, x.style])) + panes.map((p) => p.ind.id).join()
+  const maxPane = panes.find((p) => p.ind.id === maxId) ? maxId : null
+  const styleKey = JSON.stringify(inds.map((x) => [x.id, x.style])) + panes.map((p) => p.ind.id).join() + (maxPane ?? '')
 
   useEffect(() => {
     if (!data?.time?.length) return
@@ -255,7 +266,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     }
 
     // panel principal: velas + indicadores sobre el precio
-    const main = mk(mainBox.current, { timeScale: { ...THEME.timeScale, visible: panes.length === 0 } })
+    const main = mk(mainBox.current, { timeScale: { ...THEME.timeScale, visible: panes.length === 0 && !maxPane } })
     const candles = main.addCandlestickSeries({
       upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645',
       priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
@@ -274,7 +285,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     panes.forEach((it, k) => {
       const el = paneBoxes.current[it.ind.id]
       if (!el) return
-      const c = mk(el, { timeScale: { ...THEME.timeScale, visible: k === panes.length - 1 } })
+      const c = mk(el, { timeScale: { ...THEME.timeScale, visible: maxPane ? it.ind.id === maxPane : k === panes.length - 1 } })
       const s = it.ind.style?.hidden ? [] : addLines(c, it, 'right')
       const shown = it.ind.style?.hidden ? [] : it.lines.filter((l) => !l.hidden)
       if (!s.length) { const w = c.addLineSeries({ visible: false }); w.setData(T.map((t) => ({ time: t }))); s.push(w) }
@@ -299,14 +310,15 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         charts.forEach((o, j) => {
           if (j === i || !o.setCrosshairPosition) return
           const v = idx == null ? null : firstValues[j][idx]
+          if (!o.chartElement().clientWidth) return // panel oculto (otro indicador en pantalla completa)
           if (v == null || !p.time) o.clearCrosshairPosition()
           else o.setCrosshairPosition(v, p.time, firstSeries[j])
         })
       })
     })
     const r = range.current
-    if (r && r.tf === data.tf) main.timeScale().setVisibleLogicalRange({ from: n - r.from, to: n - r.to })
-    else main.timeScale().setVisibleLogicalRange({ from: n - 200, to: n + 5 })
+    const start = r && r.tf === data.tf ? { from: n - r.from, to: n - r.to } : { from: n - 200, to: n + 5 }
+    charts.forEach((c) => c.timeScale().setVisibleLogicalRange(start))
     return () => charts.forEach((c) => c.remove())
   }, [data, styleKey])
 
@@ -320,16 +332,16 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
   ) : null
   const toggle = (ind) => onChange(inds.map((x) => (x.id === ind.id ? { ...x, style: { ...x.style, hidden: !x.style?.hidden } } : x)))
   const remove = (ind) => onChange(inds.filter((x) => x.id !== ind.id))
-  const legendProps = { hover: hi, onToggle: toggle, onEdit, onRemove: remove }
+  const legendProps = { hover: hi, onToggle: toggle, onEdit, onRemove: remove, maxId: maxPane, onMax: setMaxId }
 
   return (
     <div className="chart-wrap">
-      <div className="pane main">
+      <div className={`pane main ${maxPane ? 'collapsed' : ''}`}>
         <div ref={mainBox} className="pane-chart" />
         <Legend items={items.filter((x) => x.overlay)} ohlc={ohlc} {...legendProps} />
       </div>
       {panes.map((it) => (
-        <div key={it.ind.id} className={`pane sub ${it.ind.tfs?.length ? 'tall' : ''}`}>
+        <div key={it.ind.id} className={`pane sub ${it.ind.tfs?.length ? 'tall' : ''} ${maxPane ? (it.ind.id === maxPane ? 'max' : 'collapsed') : ''}`}>
           <div ref={(el) => { paneBoxes.current[it.ind.id] = el }} className="pane-chart" />
           <Legend items={[it]} {...legendProps} />
         </div>

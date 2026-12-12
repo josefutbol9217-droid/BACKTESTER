@@ -172,3 +172,5 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .tf-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .tf-checks label.off { opacity: 0.4; }
 .tf-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.pane.collapsed { display: none; }
+.pane.sub.max { flex: 1; height: auto; border-top: none; }
