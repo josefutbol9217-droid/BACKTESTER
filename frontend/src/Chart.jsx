@@ -237,6 +237,14 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
           priceFormat: type === 'volumen' ? { type: 'volume' } : (it.overlay ? { type: 'price', precision: 5, minMove: 0.00001 }
             : ['macd', 'atr'].includes(type) ? { type: 'price', precision: 6, minMove: 0.000001 } : { type: 'price', precision: 2, minMove: 0.01 }) })
         s.setData(tf && tf !== data.tf && st.mtfDraw !== 'escalones' ? diagonalData(l.values) : lineData(l.values))
+        // un punto en cada cierre de la temporalidad mayor (donde empieza cada tramo)
+        if (tf && tf !== data.tf && st.mtfPoints !== false) {
+          const marks = []
+          for (let i = 1; i < n; i++) {
+            if (l.values[i] != null && l.values[i] !== l.values[i - 1]) marks.push({ time: T[i], position: 'inBar', shape: 'circle', color: l.color, size: 0.6 })
+          }
+          s.setMarkers(marks)
+        }
         out.push(s)
       })
       if (out[0]) {
@@ -489,6 +497,9 @@ export function IndicatorSettings({ ind, catalog, timeframes = [], chartTf, onSa
                 <option value="diagonal">Diagonal (une los cierres)</option>
                 <option value="escalones">Escalones</option>
               </select>
+            </label>
+            <label className="modal-field">
+              <span><input type="checkbox" checked={style.mtfPoints !== false} onChange={(e) => setStyle({ ...style, mtfPoints: e.target.checked })} /> Marcar con un punto cada cierre de las temporalidades mayores</span>
             </label>
             <p className="muted small">Diagonal: une con una línea inclinada el valor de cada cierre (por ejemplo de 18:00 a 19:00 en 1 h) y las temporalidades menores se mueven dentro. Escalones: el valor se queda fijo hasta que cierra la siguiente vela.</p>
             {tfs.length > 0 && <button className="btn small" onClick={() => setTfs([])}>Quitar todas (usar la del gráfico)</button>}
