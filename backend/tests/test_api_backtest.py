@@ -116,3 +116,25 @@ def test_strategy_crud_run_result_chart_export(client, tmp_path):
     assert text[0].startswith("n;lado;entrada_utc") and len(text) == res["n_trades"] + 1
     assert client.delete(f"/api/strategies/{sid}").json()["ok"]
     assert client.get(f"/api/strategies/{sid}").status_code == 404
+
+
+def test_chart_data_with_indicators_and_layout(client):
+    body = {"tf": "1m", "limit": 500, "indicators": [{"id": "e", "type": "ema", "params": {"length": 20}},
+                                                       {"id": "m", "type": "macd"}]}
+    r = client.post("/api/chart/data", json=body).json()
+    assert r["available"] and len(r["time"]) == 500
+    e = r["indicators"][0]["lines"][0]["values"]
+    assert len(e) == 500 and e[0] is not None  # con calentamiento: ya tiene valor desde la primera vela
+    assert [ln["key"] for ln in r["indicators"][1]["lines"]] == ["macd", "senal", "histograma"]
+    # velas anteriores a un momento (para ir cargando historia hacia atrás)
+    older = client.post("/api/chart/data", json={**body, "end": r["time"][0]}).json()
+    assert older["time"][-1] < r["time"][0]
+    assert client.post("/api/chart/data", json={**body, "indicators": [{"type": "nada"}]}).status_code == 400
+    assert client.post("/api/chart/data", json={**body, "demo": True}).json()["demo"]
+
+    assert client.get("/api/chart/layout").json()["indicators"][0]["type"] == "volumen"
+    lay = {"indicators": [{"id": "r", "type": "rsi", "params": {"length": 9}, "style": {"colors": {"valor": "#ff0000"}}}]}
+    saved = client.put("/api/chart/layout", json={"layout": lay}).json()
+    assert saved["indicators"][0]["params"] == {"length": 9, "source": "close"}
+    assert client.get("/api/chart/layout").json() == saved
+    assert client.put("/api/chart/layout", json={"layout": {"indicators": [{"type": "rsi", "params": {"length": 0}}]}}).status_code == 400

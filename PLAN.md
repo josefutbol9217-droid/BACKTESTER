@@ -75,7 +75,7 @@ Por defecto, los datos se guardan en `Documentos\Backtester\data\{mercado}\{sím
 - Pantalla «Datos»: rangos, huecos, duplicados, tamaño en disco y botones para descargar, verificar y borrar.
 - **Validación:** el resampling de 5m y 1h contra las velas oficiales de Binance, con un informe de diferencias. Benchmark de 1 mes de 1s spot frente a 1s desde aggTrades (MB y tiempo).
 
-### Fase 2 — Gráfico
+### Fase 2 — Gráfico (indicadores, paneles y carga hacia atrás hechos en v0.3.1; faltan las marcas de operaciones en este gráfico)
 - Barra de temporalidades, carga por tramos (lo visible + lo que se pide al desplazarse) y crosshair.
 - Indicadores calculados en el backend: superpuestos al precio (EMA, SMA, BB, VWAP) y en paneles debajo (RSI, MACD, Estocástico, ATR, ADX, Volumen).
 - Tests de los indicadores contra valores de referencia de TradingView (RSI con suavizado de Wilder, BB con desviación estándar poblacional, ATR/ADX con RMA, etc.).

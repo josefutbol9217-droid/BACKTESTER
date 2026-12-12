@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from . import __version__
 from .api_data import router as data_router
 from .api_backtest import router as backtest_router, shutdown_backtest
+from .api_chart import router as chart_router
 from .api_data import shutdown_service
 from .config import load_config
 from .paths import app_state_dir, frontend_dist
@@ -128,6 +129,7 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.state.bt = state
     app.include_router(data_router)
     app.include_router(backtest_router)
+    app.include_router(chart_router)
     app.add_event_handler("shutdown", shutdown_backtest)
     app.add_event_handler("shutdown", shutdown_service)
 

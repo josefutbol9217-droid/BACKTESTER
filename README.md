@@ -40,6 +40,14 @@ Cada paquete se verifica (SHA-256) antes de importarlo. Para eso el repositorio 
 
 Para pedir otro rango, cambia `datos/solicitud.json` (o ejecuta el workflow a mano desde **Actions**).
 
+## Uso: gráfico con indicadores
+
+En la pestaña **Gráfico**:
+- Elige la temporalidad arriba (1m a 1D). Al arrastrar el gráfico hacia la izquierda se cargan velas más antiguas.
+- **ƒx Indicadores** agrega indicadores (EMA, SMA, Bollinger, VWAP y Volumen van sobre el precio; RSI, MACD, Estocástico, ATR y ADX van en un panel aparte). Se puede repetir el mismo indicador con otros valores, hasta 12.
+- Pasa el mouse sobre el nombre de un indicador (arriba a la izquierda) para **ocultarlo (◉)**, **configurarlo (⚙)** o **quitarlo (✕)**. En la configuración se cambian los parámetros, el color y el grosor de cada línea. Doble clic en el nombre también abre la configuración.
+- Los indicadores usan las mismas fórmulas que TradingView y la misma disposición se recuerda al volver a abrir el programa.
+
 ## Uso: bots de grid
 
 En la pestaña **Bots de grid**:

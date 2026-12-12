@@ -330,12 +330,22 @@ function SideTable({ s }) {
 }
 
 // Velas de la estrategia con sus indicadores y operaciones; se centra en la operación elegida.
-function TradeChart({ sid, focus, version }) {
+const TF_SEC = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1D': 86400 }
+
+function TradeChart({ sid, focus, version, tf }) {
   const box = useRef(null)
   const box2 = useRef(null)
   const [data, setData] = useState(null)
   useEffect(() => {
-    const q = focus ? `?center=${focus.entry_time}&limit=600` : '?limit=600'
+    // la ventana cubre toda la operación (entrada y salida) con margen a los lados, hasta 5000 velas
+    let q = '?limit=600'
+    if (focus) {
+      const sec = TF_SEC[tf] || 900
+      const span = Math.ceil((focus.exit_time - focus.entry_time) / sec)
+      const limit = Math.min(5000, Math.max(600, span + 200))
+      const center = span + 200 <= 5000 ? Math.round((focus.entry_time + focus.exit_time) / 2) : focus.entry_time + Math.floor(2400 * sec)
+      q = `?center=${center}&limit=${limit}`
+    }
     getJSON(`/api/strategies/${sid}/chart${q}`).then(setData).catch(() => setData({ available: false }))
   }, [sid, focus?.n, version])
 
@@ -468,7 +478,7 @@ function Trades({ sid, total, onPick, picked }) {
 // --- pantalla ------------------------------------------------------------------------------------------
 export default function StrategiesView() {
   const [cat, setCat] = useState(null)
-  const [list, setList] = useState([])
+  const [list, setList] = useState(null)
   const [sel, setSel] = useState(null)
   const [cfg, setCfg] = useState(null)
   const [saved, setSaved] = useState(null)
@@ -498,7 +508,7 @@ export default function StrategiesView() {
     setCfg(s.config); setSaved(s.config)
     setResult(await getJSON(`/api/strategies/${id}/result`))
   }
-  useEffect(() => { if (!sel && list.length) open(list[0].id); else if (!sel && !list.length && cat) open('nueva') }, [list, cat])
+  useEffect(() => { if (sel || !list || !cat) return; if (list.length) open(list[0].id); else open('nueva') }, [list, cat])
 
   // revisión en vivo de la configuración (errores antes de guardar)
   useEffect(() => {
@@ -553,7 +563,7 @@ export default function StrategiesView() {
     <div className="bots">
       <aside className="bot-list">
         <button className="btn primary" onClick={() => open('nueva')}>＋ Nueva estrategia</button>
-        {list.map((b) => (
+        {(list ?? []).map((b) => (
           <button key={b.id} className={`bot-item ${sel === b.id ? 'active' : ''}`} onClick={() => open(b.id)}>
             <span>{b.name} <small className="muted">{b.timeframe}</small></span>
             {b.last && <small className={signCls(b.last.pnl_pct)}>{pct(b.last.pnl_pct, 1)}</small>}
@@ -598,7 +608,7 @@ export default function StrategiesView() {
               <Summary r={result} />
             </section>
             <section className="card"><EquityCharts result={result} /></section>
-            <section className="card" ref={chartRef}><TradeChart sid={sel} focus={focus} version={result.saved} /></section>
+            <section className="card" ref={chartRef}><TradeChart sid={sel} focus={focus} version={result.saved} tf={result.config.timeframe} /></section>
             <Trades sid={sel} total={result.n_trades} onPick={pick} picked={focus?.n} />
           </>
         )}

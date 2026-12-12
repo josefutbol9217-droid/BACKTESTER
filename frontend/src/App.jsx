@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react'
-import Chart from './Chart.jsx'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import Chart, { IndicatorPicker, IndicatorSettings, newIndicator } from './Chart.jsx'
 import BotsView from './BotsView.jsx'
 import StrategiesView from './StrategiesView.jsx'
 import DataView from './DataView.jsx'
 import SettingsView from './SettingsView.jsx'
-import { getJSON, startHeartbeat } from './api.js'
+import { getJSON, sendJSON, startHeartbeat } from './api.js'
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1D']
 const TABS = [['chart', 'Gráfico'], ['bots', 'Bots de grid'], ['strategies', 'Estrategias'], ['data', 'Datos'], ['settings', 'Configuración']]
@@ -35,25 +35,78 @@ function Diagnostics({ diag, onClose }) {
   )
 }
 
-function ChartView({ tf, version, goData }) {
+function ChartView({ tf, version, goData, picker, setPicker }) {
   const [res, setRes] = useState(null)
   const [error, setError] = useState(null)
+  const [catalog, setCatalog] = useState(null)
+  const [layout, setLayout] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const saveTimer = useRef(null)
+
   useEffect(() => {
+    getJSON('/api/strategies/catalog').then(setCatalog).catch(() => {})
+    getJSON('/api/chart/layout').then(setLayout).catch(() => setLayout({ indicators: [] }))
+  }, [])
+
+  // solo los parámetros cambian los datos; los colores no
+  const calcKey = layout ? JSON.stringify(layout.indicators.map((x) => [x.id, x.type, x.params])) : null
+  useEffect(() => {
+    if (!layout) return
     let cancel = false
     setError(null)
-    getJSON(`/api/candles?tf=${tf}&limit=5000`)
-      .then(async (r) => {
-        if (r.available && r.time.length) return r
-        const demo = await getJSON('/api/demo/candles?n=3000')
-        return { ...demo, demo: true }
-      })
+    const body = { tf, limit: 5000, indicators: layout.indicators.map(({ id, type, params }) => ({ id, type, params })) }
+    sendJSON('/api/chart/data', 'POST', body)
+      .then((r) => (r.available && r.time.length ? r : sendJSON('/api/chart/data', 'POST', { ...body, demo: true })))
       .then((r) => { if (!cancel) setRes(r) })
       .catch((e) => !cancel && setError(e.message))
     return () => { cancel = true }
-  }, [tf, version])
+  }, [tf, version, calcKey])
+
+  // al llegar al borde izquierdo se cargan velas más antiguas (como TradingView)
+  const loading = useRef(false)
+  const loadMore = useCallback(async () => {
+    if (loading.current || !res?.time?.length || res.demo || res.noMore || res.time.length >= 60000) return
+    loading.current = true
+    try {
+      const body = { tf: res.tf, end: res.time[0], limit: 5000, indicators: layout.indicators.map(({ id, type, params }) => ({ id, type, params })) }
+      const old = await sendJSON('/api/chart/data', 'POST', body)
+      setRes((cur) => {
+        if (cur !== res) return cur
+        if (!old.available || !old.time.length) return { ...cur, noMore: true }
+        const merged = { ...cur }
+        for (const k of ['time', 'open', 'high', 'low', 'close', 'volume']) merged[k] = old[k].concat(cur[k])
+        const byId = Object.fromEntries(old.indicators.map((x) => [x.id, x]))
+        merged.indicators = cur.indicators.map((x) => {
+          const o = byId[x.id]
+          if (!o) return x
+          return { ...x, lines: x.lines.map((l, j) => ({ ...l, values: (o.lines[j]?.values ?? old.time.map(() => null)).concat(l.values) })) }
+        })
+        return merged
+      })
+    } catch { /* se reintenta al volver a mover el gráfico */ }
+    loading.current = false
+  }, [res, layout])
+
+  const change = (indicators) => {
+    const lay = { ...layout, indicators }
+    setLayout(lay)
+    clearTimeout(saveTimer.current)
+    saveTimer.current = setTimeout(() => sendJSON('/api/chart/layout', 'PUT', { layout: lay }).catch((e) => setError(e.message)), 400)
+  }
+  const add = (type) => {
+    if (layout.indicators.length >= 12) { setError('Como mucho 12 indicadores en el gráfico'); return }
+    const ind = newIndicator(type, catalog, layout.indicators)
+    change([...layout.indicators, ind])
+    setPicker(false)
+  }
   return (
     <>
-      <Chart data={res} />
+      <Chart data={res} layout={layout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} />
+      {picker && catalog && <IndicatorPicker catalog={catalog} onPick={add} onClose={() => setPicker(false)} />}
+      {editing && catalog && (
+        <IndicatorSettings ind={editing} catalog={catalog} onClose={() => setEditing(null)}
+          onSave={(v) => { change(layout.indicators.map((x) => (x.id === v.id ? v : x))); setEditing(null) }} />
+      )}
       {res?.demo && (
         <div className="banner">
           Todavía no tienes datos descargados: estas velas son <b>de prueba</b>.
@@ -70,6 +123,7 @@ export default function App() {
   const [tf, setTf] = useState('5m')
   const [diag, setDiag] = useState(null)
   const [showDiag, setShowDiag] = useState(false)
+  const [picker, setPicker] = useState(false)
   const [version, setVersion] = useState(0)
   const bump = useCallback(() => setVersion((v) => v + 1), [])
 
@@ -89,6 +143,8 @@ export default function App() {
         {tab === 'chart' && (
           <div className="tfs">
             {TIMEFRAMES.map((t) => <button key={t} className={t === tf ? 'active' : ''} onClick={() => setTf(t)}>{t}</button>)}
+            <span className="sep" />
+            <button className="ind-btn" onClick={() => setPicker(true)} title="Agregar indicadores">ƒx Indicadores</button>
           </div>
         )}
         <div className="spacer" />
@@ -96,7 +152,7 @@ export default function App() {
         <span className="ver">v{diag?.app_version ?? ''}</span>
       </header>
       <main className="main">
-        {tab === 'chart' && <ChartView tf={tf} version={version} goData={() => setTab('data')} />}
+        {tab === 'chart' && <ChartView tf={tf} version={version} goData={() => setTab('data')} picker={picker} setPicker={setPicker} />}
         {tab === 'bots' && <BotsView />}
         {tab === 'strategies' && <StrategiesView />}
         {tab === 'data' && <DataView onDataChanged={bump} />}

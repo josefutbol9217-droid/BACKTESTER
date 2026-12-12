@@ -224,35 +224,7 @@ class StrategyConfig:
         self._validate_rules()
 
     def _validate_indicators(self) -> None:
-        if not isinstance(self.indicators, list) or len(self.indicators) > MAX_INDICATORS:
-            raise ValueError(f"Se pueden usar hasta {MAX_INDICATORS} indicadores")
-        ids = set()
-        clean = []
-        for k, ind in enumerate(self.indicators):
-            if not isinstance(ind, dict) or ind.get("type") not in INDICATORS:
-                raise ValueError(f"Indicador {k + 1}: tipo desconocido")
-            iid = str(ind.get("id") or f"i{k + 1}")
-            if iid in ids:
-                raise ValueError(f"Indicador {k + 1}: identificador repetido")
-            ids.add(iid)
-            spec = INDICATORS[ind["type"]]
-            given = ind.get("params") or {}
-            params = {}
-            for p in spec["params"]:
-                v = given.get(p["key"], p["default"])
-                if p["kind"] == "source":
-                    if v not in ta.SOURCES:
-                        raise ValueError(f"Indicador {k + 1}: fuente desconocida")
-                else:
-                    try:
-                        v = int(v) if p["kind"] == "int" else float(v)
-                    except (TypeError, ValueError):
-                        raise ValueError(f"Indicador {k + 1}: «{p['label']}» debe ser un número") from None
-                    if not p["min"] <= v <= p["max"]:
-                        raise ValueError(f"Indicador {k + 1}: «{p['label']}» debe estar entre {p['min']} y {p['max']}")
-                params[p["key"]] = v
-            clean.append({"id": iid, "type": ind["type"], "params": params})
-        self.indicators = clean
+        self.indicators = clean_indicators(self.indicators, MAX_INDICATORS)
 
     def _validate_operand(self, op, where: str) -> dict:
         if not isinstance(op, dict):
@@ -310,6 +282,50 @@ class StrategyConfig:
             raise ValueError("Elegiste solo long pero no hay reglas de entrada long")
         if self.direction == "short" and not clean["short_entry"]["conds"]:
             raise ValueError("Elegiste solo short pero no hay reglas de entrada short")
+
+
+def clean_indicators(indicators, max_n: int) -> list[dict]:
+    """Revisa tipos y parámetros (completa los que faltan con los valores por defecto)."""
+    if not isinstance(indicators, list) or len(indicators) > max_n:
+        raise ValueError(f"Se pueden usar hasta {max_n} indicadores")
+    ids = set()
+    clean = []
+    for k, ind in enumerate(indicators):
+        if not isinstance(ind, dict) or ind.get("type") not in INDICATORS:
+            raise ValueError(f"Indicador {k + 1}: tipo desconocido")
+        iid = str(ind.get("id") or f"i{k + 1}")[:20]
+        if iid in ids:
+            raise ValueError(f"Indicador {k + 1}: identificador repetido")
+        ids.add(iid)
+        spec = INDICATORS[ind["type"]]
+        given = ind.get("params") or {}
+        params = {}
+        for p in spec["params"]:
+            v = given.get(p["key"], p["default"])
+            if p["kind"] == "source":
+                if v not in ta.SOURCES:
+                    raise ValueError(f"Indicador {k + 1}: fuente desconocida")
+            else:
+                try:
+                    v = int(v) if p["kind"] == "int" else float(v)
+                except (TypeError, ValueError):
+                    raise ValueError(f"Indicador {k + 1}: «{p['label']}» debe ser un número") from None
+                if not p["min"] <= v <= p["max"]:
+                    raise ValueError(f"Indicador {k + 1}: «{p['label']}» debe estar entre {p['min']} y {p['max']}")
+            params[p["key"]] = v
+        clean.append({"id": iid, "type": ind["type"], "params": params})
+    return clean
+
+
+def indicators_warmup(indicators: list[dict]) -> int:
+    longest = 1
+    for ind in indicators:
+        for k, v in ind["params"].items():
+            if k != "mult" and isinstance(v, (int, float)):
+                longest = max(longest, int(v))
+        if ind["type"] == "macd":
+            longest = max(longest, int(ind["params"]["slow"]) + int(ind["params"]["signal"]))
+    return max(300, 10 * longest)
 
 
 # --- indicadores y señales ------------------------------------------------------------------------

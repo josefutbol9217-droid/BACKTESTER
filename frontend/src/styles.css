@@ -125,3 +125,36 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .cond select, .cond input, .rule-group > .row select { width: auto; }
 .field .row.gap select { width: auto; min-width: 72px; }
 .field .row.gap input { width: 100%; min-width: 60px; }
+
+/* --- gráfico principal con indicadores --- */
+.chart-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.pane { position: relative; border-top: 1px solid #2a2e39; }
+.pane.main { flex: 1; min-height: 200px; border-top: none; }
+.pane.sub { flex: none; height: 140px; }
+.pane-chart { position: absolute; inset: 0; }
+.legend { position: absolute; top: 6px; left: 8px; z-index: 3; display: flex; flex-direction: column; gap: 2px; font-size: 12px; pointer-events: none; }
+.legend-row { display: flex; gap: 8px; align-items: center; pointer-events: auto; padding: 1px 4px; border-radius: 3px; width: fit-content; }
+.legend-row.ohlc { pointer-events: none; color: var(--muted); }
+.legend-row.ohlc b { color: var(--text); }
+.legend-row.hidden .legend-title { opacity: 0.45; }
+.legend-title { cursor: pointer; }
+.legend-btns { display: none; gap: 2px; }
+.legend-row:hover { background: rgba(19, 23, 34, 0.85); outline: 1px solid #2a2e39; }
+.legend-row:hover .legend-btns { display: inline-flex; }
+.legend-btns button { background: none; border: none; color: var(--text); cursor: pointer; padding: 0 3px; font-size: 12px; }
+.legend-btns button:hover { color: #2962ff; }
+.tfs .sep { width: 1px; height: 18px; background: var(--border); margin: 0 6px; }
+.ind-btn { white-space: nowrap; }
+.modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding-top: 80px; }
+.modal { background: #1e222d; border: 1px solid var(--border); border-radius: 8px; width: 420px; max-width: calc(100vw - 32px); max-height: calc(100vh - 120px); overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5); }
+.modal h3 { margin: 0; }
+.pick-list { display: flex; flex-direction: column; }
+.pick-item { display: flex; justify-content: space-between; background: none; border: none; color: var(--text); padding: 8px 6px; cursor: pointer; text-align: left; border-radius: 4px; font: inherit; }
+.pick-item:hover { background: rgba(41, 98, 255, 0.15); }
+.modal-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); }
+.modal-tabs button { background: none; border: none; color: var(--muted); padding: 6px 10px; cursor: pointer; border-bottom: 2px solid transparent; font: inherit; }
+.modal-tabs button.active { color: var(--text); border-bottom-color: #2962ff; }
+.modal-body { display: flex; flex-direction: column; gap: 8px; }
+.modal-field { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.modal-field input[type=number], .modal-field select { width: 140px; }
+.modal-field input[type=color] { width: 48px; height: 26px; background: none; border: 1px solid var(--border); padding: 0; }
