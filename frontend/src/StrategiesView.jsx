@@ -115,6 +115,10 @@ function IndicatorCard({ ind, set, remove, cat }) {
               <select value={ind.params[p.key] ?? p.default} onChange={(e) => set({ ...ind, params: { ...ind.params, [p.key]: e.target.value } })}>
                 {cat.sources.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
+            ) : p.kind === 'select' ? (
+              <select value={ind.params[p.key] ?? p.default} onChange={(e) => set({ ...ind, params: { ...ind.params, [p.key]: e.target.value } })}>
+                {p.options.map(([k, lab]) => <option key={k} value={k}>{lab}</option>)}
+              </select>
             ) : (
               <input type="number" step={p.kind === 'int' ? 1 : 'any'} min={p.min} max={p.max} value={ind.params[p.key] ?? p.default}
                 onChange={(e) => set({ ...ind, params: { ...ind.params, [p.key]: e.target.value === '' ? '' : Number(e.target.value) } })} />

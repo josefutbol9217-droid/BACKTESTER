@@ -9,6 +9,7 @@ Equivalencias con Pine:
   rma   = ta.rma          rsi  = ta.rsi (suavizado de Wilder)
   stdev = ta.stdev (población, como Bollinger de TradingView)
   bb    = ta.bb           macd = ta.macd       stoch = %K y %D del «Stochastic» de TradingView
+  wma   = ta.wma          vwma = ta.vwma
   atr   = ta.atr (RMA)    adx  = ta.dmi        vwap  = ta.vwap (reinicia cada día UTC)
 """
 
@@ -29,4 +30,6 @@ from .core import (  # noqa: F401
     stoch,
     true_range,
     vwap,
+    vwma,
+    wma,
 )

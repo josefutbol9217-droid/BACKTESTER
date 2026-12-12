@@ -130,7 +130,7 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .chart-wrap { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .pane { position: relative; border-top: 1px solid #2a2e39; }
 .pane.main { flex: 1; min-height: 200px; border-top: none; }
-.pane.sub { flex: none; height: 140px; }
+.pane.sub { flex: none; height: 170px; }
 .pane-chart { position: absolute; inset: 0; }
 .legend { position: absolute; top: 6px; left: 8px; z-index: 3; display: flex; flex-direction: column; gap: 2px; font-size: 12px; pointer-events: none; }
 .legend-row { display: flex; gap: 8px; align-items: center; pointer-events: auto; padding: 1px 4px; border-radius: 3px; width: fit-content; }
@@ -158,3 +158,17 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .modal-field { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .modal-field input[type=number], .modal-field select { width: 140px; }
 .modal-field input[type=color] { width: 48px; height: 26px; background: none; border: 1px solid var(--border); padding: 0; }
+.pane.sub.tall { height: 240px; }
+.modal-body { max-height: 60vh; overflow-y: auto; padding-right: 4px; }
+.modal-sub { font-size: 12px; text-transform: uppercase; color: var(--muted, #787b86); margin-top: 6px; border-bottom: 1px solid var(--border); padding-bottom: 2px; }
+.modal-field.off { opacity: 0.45; }
+.modal-field input.num-sm { width: 64px; }
+.levels { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.level-row { display: flex; gap: 8px; align-items: center; }
+.level-row input[type=number] { width: 80px; }
+.level-row select { width: auto; }
+.level-row input[type=color] { width: 40px; height: 24px; background: none; border: 1px solid var(--border); padding: 0; }
+.tf-checks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tf-checks label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tf-checks label.off { opacity: 0.4; }
+.tf-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }

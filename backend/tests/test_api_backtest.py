@@ -26,6 +26,7 @@ def client(tmp_path, monkeypatch):
     repo.store.write_month("um", "DOGEUSDT", "klines_1m", "2024-01", {
         "time": T0 + k.astype(np.int64) * 60_000, "open": o, "high": np.maximum(o, c) * 1.0005,
         "low": np.minimum(o, c) * 0.9995, "close": c, "volume": np.ones(n)})
+    repo.rebuild_derived("DOGEUSDT", "2024-01")
     repo.close()
     with TestClient(create_app()) as c:
         yield c
@@ -135,6 +136,48 @@ def test_chart_data_with_indicators_and_layout(client):
     assert client.get("/api/chart/layout").json()["indicators"][0]["type"] == "volumen"
     lay = {"indicators": [{"id": "r", "type": "rsi", "params": {"length": 9}, "style": {"colors": {"valor": "#ff0000"}}}]}
     saved = client.put("/api/chart/layout", json={"layout": lay}).json()
-    assert saved["indicators"][0]["params"] == {"length": 9, "source": "close"}
+    assert saved["indicators"][0]["params"] == {"length": 9, "source": "close", "ma_type": "sma", "ma_length": 14,
+                                                "bb_mult": 2.0}
     assert client.get("/api/chart/layout").json() == saved
     assert client.put("/api/chart/layout", json={"layout": {"indicators": [{"type": "rsi", "params": {"length": 0}}]}}).status_code == 400
+
+
+def test_chart_rsi_smoothing_and_multi_timeframe(client):
+    from backtester.engine.strategy import compute_indicator
+
+    rsi = {"id": "r", "type": "rsi", "params": {"length": 14, "ma_type": "sma_bb", "ma_length": 20}}
+    r = client.post("/api/chart/data", json={"tf": "5m", "limit": 300, "indicators": [rsi]}).json()
+    keys = [ln["key"] for ln in r["indicators"][0]["lines"]]
+    assert keys == ["valor", "media", "bb_superior", "bb_inferior"]
+    none = {**rsi, "params": {"ma_type": "ninguna"}}
+    r = client.post("/api/chart/data", json={"tf": "5m", "limit": 300, "indicators": [none]}).json()
+    assert [ln["key"] for ln in r["indicators"][0]["lines"]] == ["valor"]
+    assert client.post("/api/chart/data", json={"tf": "5m", "indicators": [
+        {**rsi, "params": {"ma_type": "otra"}}]}).status_code == 400
+
+    # varias temporalidades a la vez: 5m (la del gráfico), 1h y 4h; 1m es menor y se ignora
+    mtf = {**rsi, "params": {"ma_type": "ninguna"}, "tfs": ["1h", "1m", "5m", "4h"]}
+    r = client.post("/api/chart/data", json={"tf": "5m", "limit": 400, "indicators": [mtf]}).json()
+    ind = r["indicators"][0]
+    assert ind["tfs"] == ["1m", "5m", "1h", "4h"]
+    lines = {ln["key"]: ln for ln in ind["lines"]}
+    assert set(lines) == {"valor@5m", "valor@1h", "valor@4h"}
+    assert lines["valor@1h"]["tf"] == "1h" and len(lines["valor@1h"]["values"]) == 400
+    # el de 1 h coincide con el RSI calculado sobre velas de 1 h y solo cambia al cerrar cada hora
+    h = client.get("/api/candles", params={"tf": "1h", "limit": 1000}).json()
+    hb = {k: np.asarray(h[k], dtype=float) for k in ("open", "high", "low", "close", "volume")}
+    hr = compute_indicator({"type": "rsi", "params": {"length": 14, "source": "close", "ma_type": "ninguna"}}, hb)["valor"]
+    by_close = {t * 1000 + 3_600_000: v for t, v in zip(h["time"], hr)}
+    for t, v in zip(r["time"], lines["valor@1h"]["values"]):
+        close_ms = t * 1000 + 300_000
+        last = max(c for c in by_close if c <= close_ms)
+        assert v == pytest.approx(by_close[last], abs=1e-8)
+    # la de 5 m es igual al RSI normal
+    plain = client.post("/api/chart/data", json={"tf": "5m", "limit": 400, "indicators": [
+        {**mtf, "tfs": []}]}).json()["indicators"][0]["lines"][0]["values"]
+    assert lines["valor@5m"]["values"] == plain
+    # la disposición guarda las temporalidades
+    lay = {"indicators": [{**mtf, "style": {"levels": [{"value": 80, "color": "#f00", "visible": True}]}}]}
+    saved = client.put("/api/chart/layout", json={"layout": lay}).json()
+    assert saved["indicators"][0]["tfs"] == ["1m", "5m", "1h", "4h"]
+    assert client.post("/api/chart/data", json={"tf": "5m", "demo": True, "indicators": [mtf]}).status_code == 200

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts'
+import { createChart, CrosshairMode, LineStyle, LineType } from 'lightweight-charts'
 
 const THEME = {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: 12 },
@@ -14,17 +14,73 @@ const THEME = {
 export const OVERLAY = new Set(['ema', 'sma', 'bb', 'vwap', 'volumen'])
 const PALETTE = ['#2962ff', '#f0b90b', '#e040fb', '#00bcd4', '#ff9800', '#8bc34a', '#f06292', '#9575cd', '#26a69a', '#ef5350']
 const LINE_DEFAULTS = {
+  rsi: { valor: '#7e57c2', media: '#f7c600', bb_superior: '#4caf50', bb_inferior: '#4caf50' },
   bb: { media: '#ff6d00', superior: '#2962ff', inferior: '#2962ff' },
   macd: { macd: '#2962ff', senal: '#ff6d00', histograma: '#26a69a' },
   stoch: { k: '#2962ff', d: '#ff6d00' },
   adx: { adx: '#ff5252', di_mas: '#2962ff', di_menos: '#ff9800' },
   volumen: { valor: '#26a69a', media: '#2962ff' },
 }
-const BANDS = { rsi: [70, 30], stoch: [80, 20], adx: [25] }
+// color propio de cada temporalidad en la vista de varias temporalidades
+export const TF_COLORS = { '1m': '#ef5350', '3m': '#f06292', '5m': '#ff9800', '15m': '#f0b90b', '30m': '#8bc34a', '1h': '#26a69a', '2h': '#00bcd4', '4h': '#2962ff', '1D': '#e040fb' }
+const LEVEL_DEFAULTS = { rsi: [70, 50, 30], stoch: [80, 20], adx: [25] }
+const FILL_DEFAULTS = {
+  rsi: { bg: true, bgColor: '#7e57c2', upper: 70, lower: 30, grad: true, upColor: '#26a69a', downColor: '#ef5350' },
+  stoch: { bg: true, bgColor: '#2962ff', upper: 80, lower: 20, grad: false, upColor: '#26a69a', downColor: '#ef5350' },
+}
 const HISTOGRAM = { macd: 'histograma', volumen: 'valor' }
+const DASH = { solida: LineStyle.Solid, guiones: LineStyle.Dashed, puntos: LineStyle.Dotted }
+
+const baseKey = (key) => key.split('@')[0]
+const keyTf = (key) => key.split('@')[1]
+
+export function hexA(hex, a) {
+  let h = (hex || '#787b86').replace('#', '')
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('')
+  const n = parseInt(h, 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+export function levelsOf(ind) {
+  return ind.style?.levels ?? (LEVEL_DEFAULTS[ind.type] ?? []).map((v) => ({ value: v, color: '#787b86', visible: true, dash: v === 50 ? 'puntos' : 'guiones' }))
+}
+
+export function fillOf(ind) {
+  return FILL_DEFAULTS[ind.type] ? { ...FILL_DEFAULTS[ind.type], ...ind.style?.fill } : null
+}
+
+// el RSI sin suavizado no dibuja la media; con «SMA + Bandas de Bollinger» dibuja también las bandas
+function skipParam(type, key, params) {
+  if (type !== 'rsi') return false
+  const mt = params?.ma_type ?? 'sma'
+  return (mt === 'ninguna' && ['ma_type', 'ma_length', 'bb_mult'].includes(key)) || (key === 'bb_mult' && mt !== 'sma_bb')
+}
+
+export function activeLines(type, params, spec) {
+  if (type !== 'rsi') return spec.lines
+  const mt = params?.ma_type ?? 'sma'
+  return spec.lines.filter(([k]) => k === 'valor' || (k === 'media' && mt !== 'ninguna') || (k.startsWith('bb_') && mt === 'sma_bb'))
+}
+
+// líneas (clave y nombre) que dibuja el indicador, una por temporalidad si tiene varias
+export function styleLines(ind, spec) {
+  const lines = activeLines(ind.type, ind.params, spec)
+  if (!ind.tfs?.length) return lines
+  return ind.tfs.flatMap((tf) => lines.map(([k, lab]) => [`${k}@${tf}`, `${lab} ${tf}`]))
+}
 
 export function lineColor(ind, key, index) {
-  return ind.style?.colors?.[key] ?? LINE_DEFAULTS[ind.type]?.[key] ?? PALETTE[index % PALETTE.length]
+  const own = ind.style?.colors?.[key]
+  if (own) return own
+  if (keyTf(key)) return TF_COLORS[keyTf(key)] ?? PALETTE[index % PALETTE.length]
+  return LINE_DEFAULTS[ind.type]?.[key] ?? PALETTE[index % PALETTE.length]
+}
+
+// con varias temporalidades se muestra solo la línea principal de cada una (las demás se pueden activar)
+export function lineHidden(ind, key, firstKey) {
+  const h = ind.style?.hiddenLines?.[key]
+  if (h != null) return h
+  return Boolean(keyTf(key)) && baseKey(key) !== firstKey
 }
 
 // Indicador nuevo con sus valores por defecto; las líneas únicas toman un color distinto cada vez.
@@ -40,8 +96,12 @@ export function newIndicator(type, catalog, existing) {
 export function indTitle(ind, catalog) {
   const spec = catalog?.indicators[ind.type]
   const short = { ema: 'EMA', sma: 'SMA', rsi: 'RSI', bb: 'BB', macd: 'MACD', stoch: 'Estocástico', atr: 'ATR', vwap: 'VWAP', adx: 'ADX', volumen: 'Volumen' }[ind.type] ?? spec?.label
-  const vals = spec ? spec.params.map((p) => ind.params?.[p.key] ?? p.default) : []
-  return `${short} ${vals.join(' ')}`.trim()
+  const vals = spec ? spec.params.filter((p) => !skipParam(ind.type, p.key, ind.params)).map((p) => {
+    const v = ind.params?.[p.key] ?? p.default
+    return p.kind === 'select' ? (p.options.find((o) => o[0] === v)?.[1].replace(' + Bandas de Bollinger', '+BB').replace(' (RMA)', '') ?? v) : v
+  }) : []
+  const tfs = ind.tfs?.length ? ` · ${ind.tfs.join(' ')}` : ''
+  return `${short} ${vals.join(' ')}`.trim() + tfs
 }
 
 const fmt = (v) => (v == null ? '—' : Math.abs(v) >= 1000 ? v.toLocaleString('es-ES', { maximumFractionDigits: 0 }) : Math.abs(v) >= 1 ? v.toFixed(2) : v.toPrecision(4))
@@ -53,7 +113,7 @@ function Legend({ items, hover, onToggle, onEdit, onRemove, ohlc }) {
       {items.map(({ ind, title, lines, color }) => (
         <div key={ind.id} className={`legend-row ${ind.style?.hidden ? 'hidden' : ''}`}>
           <span className="legend-title" style={{ color }} onDoubleClick={() => onEdit(ind)}>{title}</span>
-          {!ind.style?.hidden && lines.map((l) => <span key={l.key} style={{ color: l.color }}>{fmt(l.values[hover] ?? null)}</span>)}
+          {!ind.style?.hidden && lines.filter((l) => !l.hidden).map((l) => <span key={l.key} style={{ color: l.color }}>{l.tf ? `${l.tf} ` : ''}{fmt(l.values[hover] ?? null)}</span>)}
           <span className="legend-btns">
             <button title={ind.style?.hidden ? 'Mostrar' : 'Ocultar'} onClick={() => onToggle(ind)}>{ind.style?.hidden ? '◌' : '◉'}</button>
             <button title="Configuración" onClick={() => onEdit(ind)}>⚙</button>
@@ -82,8 +142,10 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
   }, [data])
   const items = inds.map((ind) => {
     const got = valuesById[ind.id]
-    const lines = (got?.lines ?? []).map((l, j) => ({ ...l, color: lineColor(ind, l.key, j) }))
-    return { ind, title: indTitle(ind, catalog), lines, color: lines[0]?.color ?? '#d1d4dc', overlay: OVERLAY.has(ind.type) }
+    const firstKey = catalog?.indicators[ind.type]?.lines[0][0]
+    const lines = (got?.lines ?? []).map((l, j) => ({ ...l, color: lineColor(ind, l.key, j), hidden: lineHidden(ind, l.key, firstKey) }))
+    const color = lines.find((l) => !l.hidden)?.color ?? '#d1d4dc'
+    return { ind, title: indTitle(ind, catalog), lines, color: (ind.tfs?.length ? '#d1d4dc' : color), overlay: OVERLAY.has(ind.type) }
   })
   const panes = items.filter((x) => !x.overlay)
   const styleKey = JSON.stringify(inds.map((x) => [x.id, x.style])) + panes.map((p) => p.ind.id).join()
@@ -103,31 +165,70 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     const lineData = (vals) => T.map((t, i) => (vals[i] == null ? { time: t } : { time: t, value: vals[i] }))
     const addLines = (chart, it, priceScaleId) => {
       const st = it.ind.style ?? {}
+      const type = it.ind.type
       const out = []
+      const mtf = Boolean(it.ind.tfs?.length)
+      const fill = it.overlay ? null : fillOf(it.ind)
+      const levels = it.overlay ? [] : levelsOf(it.ind).filter((l) => l.visible !== false && Number.isFinite(Number(l.value)))
+      const bounds = [...levels.map((l) => Number(l.value)), ...(fill && (fill.bg || fill.grad) ? [Number(fill.upper), Number(fill.lower)] : [])]
+      const hidden = (l) => l.hidden
+      // rellenos primero, para que las líneas queden por encima
+      if (fill) {
+        const up = Number(fill.upper)
+        const lo = Number(fill.lower)
+        const flat = { priceScaleId, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, lineWidth: 1,
+          topLineColor: 'rgba(0,0,0,0)', bottomLineColor: 'rgba(0,0,0,0)', autoscaleInfoProvider: () => null }
+        if (fill.bg) {
+          const b = chart.addBaselineSeries({ ...flat, baseValue: { type: 'price', price: Math.min(up, lo) },
+            topFillColor1: hexA(fill.bgColor, 0.1), topFillColor2: hexA(fill.bgColor, 0.1), bottomFillColor1: 'rgba(0,0,0,0)', bottomFillColor2: 'rgba(0,0,0,0)' })
+          b.setData(T.map((t) => ({ time: t, value: Math.max(up, lo) })))
+        }
+        const main = it.lines.find((l) => l.key === it.lines[0]?.key && !hidden(l))
+        if (fill.grad && !mtf && main) {
+          const g1 = chart.addBaselineSeries({ ...flat, baseValue: { type: 'price', price: up },
+            topFillColor1: hexA(fill.upColor, 0.55), topFillColor2: hexA(fill.upColor, 0.0), bottomFillColor1: 'rgba(0,0,0,0)', bottomFillColor2: 'rgba(0,0,0,0)' })
+          g1.setData(T.map((t, i) => (main.values[i] == null ? { time: t } : { time: t, value: Math.max(main.values[i], up) })))
+          const g2 = chart.addBaselineSeries({ ...flat, baseValue: { type: 'price', price: lo },
+            topFillColor1: 'rgba(0,0,0,0)', topFillColor2: 'rgba(0,0,0,0)', bottomFillColor1: hexA(fill.downColor, 0.0), bottomFillColor2: hexA(fill.downColor, 0.55) })
+          g2.setData(T.map((t, i) => (main.values[i] == null ? { time: t } : { time: t, value: Math.min(main.values[i], lo) })))
+        }
+      }
+      // la escala siempre deja ver los niveles (como 70/30 en el RSI)
+      const autoscale = bounds.length ? (orig) => {
+        const r = orig()
+        if (!r || !r.priceRange) return r
+        return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...bounds), maxValue: Math.max(r.priceRange.maxValue, ...bounds) } }
+      } : undefined
       it.lines.forEach((l) => {
-        if (st.hiddenLines?.[l.key]) return
-        if (HISTOGRAM[it.ind.type] === l.key) {
-          const s = chart.addHistogramSeries({ priceScaleId, priceLineVisible: false, lastValueVisible: false,
-            priceFormat: it.ind.type === 'volumen' ? { type: 'volume' } : { type: 'price', precision: 6, minMove: 0.000001 } })
+        if (hidden(l)) return
+        const base = baseKey(l.key)
+        const extra = autoscale && !out.length ? { autoscaleInfoProvider: autoscale } : {}
+        if (HISTOGRAM[type] === base) {
+          const s = chart.addHistogramSeries({ priceScaleId, priceLineVisible: false, lastValueVisible: false, ...extra,
+            priceFormat: type === 'volumen' ? { type: 'volume' } : { type: 'price', precision: 6, minMove: 0.000001 } })
           s.setData(T.map((t, i) => {
             const v = l.values[i]
             if (v == null) return { time: t }
-            const up = it.ind.type === 'volumen' ? data.close[i] >= data.open[i] : v >= 0
-            const c = it.ind.type === 'volumen' ? (up ? 'rgba(8,153,129,0.45)' : 'rgba(242,54,69,0.45)') : (up ? '#26a69a' : '#ef5350')
+            const up = type === 'volumen' ? data.close[i] >= data.open[i] : v >= 0
+            const c = type === 'volumen' ? (up ? 'rgba(8,153,129,0.45)' : 'rgba(242,54,69,0.45)') : (up ? '#26a69a' : '#ef5350')
             return { time: t, value: v, color: c }
           }))
           out.push(s)
           return
         }
-        const s = chart.addLineSeries({ color: l.color, lineWidth: st.width ?? (it.ind.type === 'volumen' ? 1 : 2), priceScaleId,
-          priceLineVisible: false, lastValueVisible: it.ind.type !== 'volumen', crosshairMarkerVisible: false,
-          priceFormat: it.ind.type === 'volumen' ? { type: 'volume' } : (it.overlay ? { type: 'price', precision: 5, minMove: 0.00001 }
-            : ['macd', 'atr'].includes(it.ind.type) ? { type: 'price', precision: 6, minMove: 0.000001 } : { type: 'price', precision: 2, minMove: 0.01 }) })
+        const tf = keyTf(l.key)
+        const secondary = tf && base !== it.lines[0]?.key.split('@')[0]
+        const s = chart.addLineSeries({ color: l.color, lineWidth: st.width ?? (type === 'volumen' ? 1 : 2), priceScaleId, ...extra,
+          lineType: tf && tf !== data.tf ? LineType.WithSteps : LineType.Simple, lineStyle: secondary ? LineStyle.Dashed : LineStyle.Solid,
+          priceLineVisible: false, lastValueVisible: type !== 'volumen', crosshairMarkerVisible: false, title: tf && !it.overlay ? tf : '',
+          priceFormat: type === 'volumen' ? { type: 'volume' } : (it.overlay ? { type: 'price', precision: 5, minMove: 0.00001 }
+            : ['macd', 'atr'].includes(type) ? { type: 'price', precision: 6, minMove: 0.000001 } : { type: 'price', precision: 2, minMove: 0.01 }) })
         s.setData(lineData(l.values))
         out.push(s)
       })
-      if (BANDS[it.ind.type] && out[0]) {
-        BANDS[it.ind.type].forEach((b) => out[0].createPriceLine({ price: b, color: '#787b86', lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false }))
+      if (out[0]) {
+        levels.forEach((lv) => out[0].createPriceLine({ price: Number(lv.value), color: lv.color || '#787b86', lineStyle: DASH[lv.dash] ?? LineStyle.Dashed,
+          lineWidth: 1, axisLabelVisible: false }))
       }
       return out
     }
@@ -154,7 +255,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
       if (!el) return
       const c = mk(el, { timeScale: { ...THEME.timeScale, visible: k === panes.length - 1 } })
       const s = it.ind.style?.hidden ? [] : addLines(c, it, 'right')
-      const shown = it.ind.style?.hidden ? [] : it.lines.filter((l) => !it.ind.style?.hiddenLines?.[l.key])
+      const shown = it.ind.style?.hidden ? [] : it.lines.filter((l) => !l.hidden)
       if (!s.length) { const w = c.addLineSeries({ visible: false }); w.setData(T.map((t) => ({ time: t }))); s.push(w) }
       firstSeries.push(s[0])
       firstValues.push(shown[0]?.values ?? [])
@@ -207,7 +308,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         <Legend items={items.filter((x) => x.overlay)} ohlc={ohlc} {...legendProps} />
       </div>
       {panes.map((it) => (
-        <div key={it.ind.id} className="pane sub">
+        <div key={it.ind.id} className={`pane sub ${it.ind.tfs?.length ? 'tall' : ''}`}>
           <div ref={(el) => { paneBoxes.current[it.ind.id] = el }} className="pane-chart" />
           <Legend items={[it]} {...legendProps} />
         </div>
@@ -238,44 +339,79 @@ export function IndicatorPicker({ catalog, onPick, onClose }) {
   )
 }
 
-export function IndicatorSettings({ ind, catalog, onSave, onClose }) {
+function LevelsEditor({ levels, onChange }) {
+  const set = (k, v) => onChange(levels.map((l, j) => (j === k ? { ...l, ...v } : l)))
+  return (
+    <div className="levels">
+      {levels.map((l, k) => (
+        <div key={k} className="level-row">
+          <input type="checkbox" title="Mostrar" checked={l.visible !== false} onChange={(e) => set(k, { visible: e.target.checked })} />
+          <input type="number" step="any" value={l.value} onChange={(e) => set(k, { value: e.target.value === '' ? '' : Number(e.target.value) })} />
+          <input type="color" value={l.color || '#787b86'} onChange={(e) => set(k, { color: e.target.value })} />
+          <select value={l.dash ?? 'guiones'} onChange={(e) => set(k, { dash: e.target.value })}>
+            <option value="solida">línea</option><option value="guiones">guiones</option><option value="puntos">puntos</option>
+          </select>
+          <button className="link" title="Quitar nivel" onClick={() => onChange(levels.filter((_, j) => j !== k))}>✕</button>
+        </div>
+      ))}
+      <button className="btn small" onClick={() => onChange([...levels, { value: 50, color: '#787b86', visible: true, dash: 'guiones' }])}>+ Agregar nivel</button>
+    </div>
+  )
+}
+
+export function IndicatorSettings({ ind, catalog, timeframes = [], chartTf, onSave, onClose }) {
   const spec = catalog.indicators[ind.type]
+  const overlay = OVERLAY.has(ind.type)
   const [tab, setTab] = useState('params')
   const [params, setParams] = useState(() => Object.fromEntries(spec.params.map((p) => [p.key, ind.params?.[p.key] ?? p.default])))
   const [style, setStyle] = useState(ind.style ?? {})
-  const reset = () => { setParams(Object.fromEntries(spec.params.map((p) => [p.key, p.default]))); setStyle({}) }
+  const [tfs, setTfs] = useState(ind.tfs ?? [])
+  const reset = () => { setParams(Object.fromEntries(spec.params.map((p) => [p.key, p.default]))); setStyle({}); setTfs([]) }
+  const draft = { ...ind, params, style, tfs }
+  const lines = styleLines(draft, spec)
+  const firstKey = spec.lines[0][0]
+  const fill = overlay ? null : fillOf(draft)
+  const setFill = (v) => setStyle({ ...style, fill: { ...fill, ...v } })
+  const chartIdx = timeframes.indexOf(chartTf)
+  const tabs = [['params', 'Parámetros'], ['style', 'Estilo'], ...(ind.type === 'volumen' ? [] : [['tfs', 'Temporalidades']])]
   return (
     <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal">
         <div className="row space"><h3>{spec.label}</h3><button className="link" onClick={onClose}>✕</button></div>
         <div className="modal-tabs">
-          <button className={tab === 'params' ? 'active' : ''} onClick={() => setTab('params')}>Parámetros</button>
-          <button className={tab === 'style' ? 'active' : ''} onClick={() => setTab('style')}>Estilo</button>
+          {tabs.map(([k, lab]) => <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{lab}</button>)}
         </div>
-        {tab === 'params' ? (
+        {tab === 'params' && (
           <div className="modal-body">
             {spec.params.map((p) => (
-              <label key={p.key} className="modal-field">
+              <label key={p.key} className={`modal-field ${skipParam(ind.type, p.key, params) && p.key !== 'ma_type' ? 'off' : ''}`}>
                 <span>{p.label}</span>
                 {p.kind === 'source' ? (
                   <select value={params[p.key]} onChange={(e) => setParams({ ...params, [p.key]: e.target.value })}>
                     {catalog.sources.map((s) => <option key={s} value={s}>{s}</option>)}
                   </select>
+                ) : p.kind === 'select' ? (
+                  <select value={params[p.key]} onChange={(e) => setParams({ ...params, [p.key]: e.target.value })}>
+                    {p.options.map(([k, lab]) => <option key={k} value={k}>{lab}</option>)}
+                  </select>
                 ) : (
                   <input type="number" step={p.kind === 'int' ? 1 : 'any'} min={p.min} max={p.max} value={params[p.key]}
+                    disabled={skipParam(ind.type, p.key, params)}
                     onChange={(e) => setParams({ ...params, [p.key]: e.target.value === '' ? '' : Number(e.target.value) })} />
                 )}
               </label>
             ))}
           </div>
-        ) : (
+        )}
+        {tab === 'style' && (
           <div className="modal-body">
-            {spec.lines.map(([key, label], j) => (
+            <div className="modal-sub">Líneas</div>
+            {lines.map(([key, label], j) => (
               <label key={key} className="modal-field">
-                <span><input type="checkbox" checked={!style.hiddenLines?.[key]}
+                <span><input type="checkbox" checked={!lineHidden(draft, key, firstKey)}
                   onChange={(e) => setStyle({ ...style, hiddenLines: { ...style.hiddenLines, [key]: !e.target.checked } })} /> {label}</span>
-                {HISTOGRAM[ind.type] === key ? <small className="muted">barras (verde/rojo)</small> : (
-                  <input type="color" value={lineColor({ ...ind, style }, key, j)}
+                {HISTOGRAM[ind.type] === baseKey(key) ? <small className="muted">barras (verde/rojo)</small> : (
+                  <input type="color" value={lineColor(draft, key, j)}
                     onChange={(e) => setStyle({ ...style, colors: { ...style.colors, [key]: e.target.value } })} />
                 )}
               </label>
@@ -286,13 +422,62 @@ export function IndicatorSettings({ ind, catalog, onSave, onClose }) {
                 {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w}</option>)}
               </select>
             </label>
+            {!overlay && (
+              <>
+                <div className="modal-sub">Niveles (bandas horizontales)</div>
+                <LevelsEditor levels={levelsOf(draft)} onChange={(levels) => setStyle({ ...style, levels })} />
+              </>
+            )}
+            {fill && (
+              <>
+                <div className="modal-sub">Rellenos</div>
+                <label className="modal-field">
+                  <span><input type="checkbox" checked={fill.bg} onChange={(e) => setFill({ bg: e.target.checked })} /> Fondo entre las bandas</span>
+                  <input type="color" value={fill.bgColor} onChange={(e) => setFill({ bgColor: e.target.value })} />
+                </label>
+                <label className="modal-field">
+                  <span>Banda superior / inferior del relleno</span>
+                  <span className="row gap">
+                    <input type="number" step="any" className="num-sm" value={fill.upper} onChange={(e) => setFill({ upper: e.target.value === '' ? '' : Number(e.target.value) })} />
+                    <input type="number" step="any" className="num-sm" value={fill.lower} onChange={(e) => setFill({ lower: e.target.value === '' ? '' : Number(e.target.value) })} />
+                  </span>
+                </label>
+                <label className="modal-field">
+                  <span><input type="checkbox" checked={fill.grad} onChange={(e) => setFill({ grad: e.target.checked })} /> Relleno de sobrecompra / sobreventa (degradado)</span>
+                  <span className="row gap">
+                    <input type="color" title="Sobrecompra" value={fill.upColor} onChange={(e) => setFill({ upColor: e.target.value })} />
+                    <input type="color" title="Sobreventa" value={fill.downColor} onChange={(e) => setFill({ downColor: e.target.value })} />
+                  </span>
+                </label>
+                {tfs.length > 0 && <p className="muted small">Con varias temporalidades se dibuja el fondo, pero no el degradado.</p>}
+              </>
+            )}
+          </div>
+        )}
+        {tab === 'tfs' && (
+          <div className="modal-body">
+            <p className="muted small">
+              Marca las temporalidades en las que quieres ver este indicador al mismo tiempo, cada una con su color.
+              Sin ninguna marcada se usa la del gráfico. Una temporalidad mayor solo cambia cuando cierra su vela
+              (el de 1 h se mueve una vez por hora), igual que en TradingView. Las menores que la del gráfico no se pueden dibujar.
+            </p>
+            <div className="tf-checks">
+              {timeframes.map((tf, k) => (
+                <label key={tf} className={k < chartIdx ? 'off' : ''} title={k < chartIdx ? 'Menor que la temporalidad del gráfico' : ''}>
+                  <input type="checkbox" checked={tfs.includes(tf)}
+                    onChange={(e) => setTfs(timeframes.filter((x) => (x === tf ? e.target.checked : tfs.includes(x))))} />
+                  <span className="tf-dot" style={{ background: style.colors?.[`${firstKey}@${tf}`] ?? TF_COLORS[tf] }} /> {tf}
+                </label>
+              ))}
+            </div>
+            {tfs.length > 0 && <button className="btn small" onClick={() => setTfs([])}>Quitar todas (usar la del gráfico)</button>}
           </div>
         )}
         <div className="row space">
           <button className="btn small" onClick={reset}>Restablecer</button>
           <div className="row gap">
             <button className="btn small" onClick={onClose}>Cancelar</button>
-            <button className="btn primary small" onClick={() => onSave({ ...ind, params, style })}>Aceptar</button>
+            <button className="btn primary small" onClick={() => onSave({ ...ind, params, style, tfs })}>Aceptar</button>
           </div>
         </div>
       </div>

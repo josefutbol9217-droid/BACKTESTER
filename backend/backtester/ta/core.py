@@ -107,6 +107,39 @@ def stdev(x, length):
     return out
 
 
+@njit(cache=_CACHE)
+def _wma(x, length):
+    n = x.shape[0]
+    out = np.full(n, np.nan)
+    norm = length * (length + 1) / 2.0
+    for i in range(length - 1, n):
+        s = 0.0
+        ok = True
+        for k in range(length):
+            v = x[i - k]
+            if v != v:
+                ok = False
+                break
+            s += v * (length - k)
+        if ok:
+            out[i] = s / norm
+    return out
+
+
+def wma(x: np.ndarray, length: int) -> np.ndarray:
+    """Media ponderada lineal (ta.wma)."""
+    return _wma(np.asarray(x, dtype=np.float64), int(length))
+
+
+def vwma(x: np.ndarray, volume: np.ndarray, length: int) -> np.ndarray:
+    """Media ponderada por volumen (ta.vwma = sma(x·vol) / sma(vol))."""
+    x = np.asarray(x, dtype=np.float64)
+    v = np.asarray(volume, dtype=np.float64)
+    v = np.where(np.isnan(x), np.nan, v)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return sma(x * v, int(length)) / sma(v, int(length))
+
+
 def rsi(x: np.ndarray, length: int = 14) -> np.ndarray:
     x = np.asarray(x, dtype=np.float64)
     ch = np.empty_like(x)

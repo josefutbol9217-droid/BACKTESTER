@@ -46,6 +46,8 @@ En la pestaña **Gráfico**:
 - Elige la temporalidad arriba (1m a 1D). Al arrastrar el gráfico hacia la izquierda se cargan velas más antiguas.
 - **ƒx Indicadores** agrega indicadores (EMA, SMA, Bollinger, VWAP y Volumen van sobre el precio; RSI, MACD, Estocástico, ATR y ADX van en un panel aparte). Se puede repetir el mismo indicador con otros valores, hasta 12.
 - Pasa el mouse sobre el nombre de un indicador (arriba a la izquierda) para **ocultarlo (◉)**, **configurarlo (⚙)** o **quitarlo (✕)**. En la configuración se cambian los parámetros, el color y el grosor de cada línea. Doble clic en el nombre también abre la configuración.
+- **RSI como en TradingView**: en Parámetros eliges el suavizado (Ninguno, SMA, SMA + Bandas de Bollinger, EMA, SMMA (RMA), WMA, VWMA), su longitud y la desviación de las bandas. En Estilo cambias los colores, los **niveles** (70/50/30 por defecto; puedes agregar 80, 20 u otros, cada uno con su color, tipo de línea y casilla para mostrarlo), el fondo entre bandas y el relleno degradado de sobrecompra/sobreventa. Los osciladores (Estocástico, ADX, MACD, ATR) también aceptan niveles.
+- **Varias temporalidades a la vez**: en la pestaña **Temporalidades** de cualquier indicador marcas, por ejemplo, 5m, 1h y 4h, y se dibujan juntas en el mismo panel, cada una con su color, para ver dónde se cruzan o se alinean. Una temporalidad mayor cambia solo cuando cierra su vela (el RSI de 1 h se mueve una vez por hora), igual que `request.security` de TradingView, sin mirar el futuro.
 - Los indicadores usan las mismas fórmulas que TradingView y la misma disposición se recuerda al volver a abrir el programa.
 
 ## Uso: bots de grid

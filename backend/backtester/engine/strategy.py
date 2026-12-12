@@ -36,8 +36,15 @@ INDICATORS: dict[str, dict] = {
         {"key": "length", "label": "Periodo", "default": 50, "min": 1, "max": 2000, "kind": "int"}, _SRC],
         "lines": [["valor", "SMA"]]},
     "rsi": {"label": "RSI", "params": [
-        {"key": "length", "label": "Periodo", "default": 14, "min": 1, "max": 500, "kind": "int"}, _SRC],
-        "lines": [["valor", "RSI"]]},
+        {"key": "length", "label": "Periodo", "default": 14, "min": 1, "max": 500, "kind": "int"}, _SRC,
+        {"key": "ma_type", "label": "Suavizado: tipo", "default": "sma", "kind": "select", "options": [
+            ["ninguna", "Ninguno"], ["sma", "SMA"], ["sma_bb", "SMA + Bandas de Bollinger"], ["ema", "EMA"],
+            ["smma", "SMMA (RMA)"], ["wma", "WMA"], ["vwma", "VWMA"]]},
+        {"key": "ma_length", "label": "Suavizado: longitud", "default": 14, "min": 1, "max": 1000, "kind": "int"},
+        {"key": "bb_mult", "label": "Desviación estándar BB", "default": 2.0, "min": 0.001, "max": 50,
+         "kind": "float"}],
+        "lines": [["valor", "RSI"], ["media", "Media del RSI"], ["bb_superior", "BB superior del RSI"],
+                  ["bb_inferior", "BB inferior del RSI"]]},
     "bb": {"label": "Bandas de Bollinger", "params": [
         {"key": "length", "label": "Periodo", "default": 20, "min": 1, "max": 1000, "kind": "int"},
         {"key": "mult", "label": "Desviaciones", "default": 2.0, "min": 0.001, "max": 50, "kind": "float"}, _SRC],
@@ -305,6 +312,9 @@ def clean_indicators(indicators, max_n: int) -> list[dict]:
             if p["kind"] == "source":
                 if v not in ta.SOURCES:
                     raise ValueError(f"Indicador {k + 1}: fuente desconocida")
+            elif p["kind"] == "select":
+                if v not in [o[0] for o in p["options"]]:
+                    raise ValueError(f"Indicador {k + 1}: «{p['label']}» tiene una opción desconocida")
             else:
                 try:
                     v = int(v) if p["kind"] == "int" else float(v)
@@ -321,7 +331,7 @@ def indicators_warmup(indicators: list[dict]) -> int:
     longest = 1
     for ind in indicators:
         for k, v in ind["params"].items():
-            if k != "mult" and isinstance(v, (int, float)):
+            if type(v) is int:
                 longest = max(longest, int(v))
         if ind["type"] == "macd":
             longest = max(longest, int(ind["params"]["slow"]) + int(ind["params"]["signal"]))
@@ -334,7 +344,7 @@ def warmup_bars(cfg: StrategyConfig) -> int:
     longest = cfg.atr_length
     for ind in cfg.indicators:
         for k, v in ind["params"].items():
-            if k != "mult" and isinstance(v, (int, float)):
+            if type(v) is int:
                 longest = max(longest, int(v))
         if ind["type"] == "macd":
             longest = max(longest, int(ind["params"]["slow"]) + int(ind["params"]["signal"]))
@@ -343,9 +353,29 @@ def warmup_bars(cfg: StrategyConfig) -> int:
 
 def compute_indicator(ind: dict, bars: dict) -> dict[str, np.ndarray]:
     t, p = ind["type"], ind["params"]
-    if t in ("ema", "sma", "rsi"):
-        fn = {"ema": ta.ema, "sma": ta.sma, "rsi": ta.rsi}[t]
+    if t in ("ema", "sma"):
+        fn = {"ema": ta.ema, "sma": ta.sma}[t]
         return {"valor": fn(ta.source(bars, p["source"]), p["length"])}
+    if t == "rsi":
+        r = ta.rsi(ta.source(bars, p["source"]), p["length"])
+        nan = np.full(r.shape[0], np.nan)
+        mt, ml = p.get("ma_type", "ninguna"), int(p.get("ma_length", 14))
+        out = {"valor": r, "media": nan, "bb_superior": nan, "bb_inferior": nan}
+        if mt in ("sma", "sma_bb"):
+            out["media"] = ta.sma(r, ml)
+        elif mt == "ema":
+            out["media"] = ta.ema(r, ml)
+        elif mt == "smma":
+            out["media"] = ta.rma(r, ml)
+        elif mt == "wma":
+            out["media"] = ta.wma(r, ml)
+        elif mt == "vwma":
+            out["media"] = ta.vwma(r, bars["volume"], ml)
+        if mt == "sma_bb":
+            dev = float(p.get("bb_mult", 2.0)) * ta.stdev(r, ml)
+            out["bb_superior"] = out["media"] + dev
+            out["bb_inferior"] = out["media"] - dev
+        return out
     if t == "bb":
         b, u, lo = ta.bb(ta.source(bars, p["source"]), p["length"], p["mult"])
         return {"media": b, "superior": u, "inferior": lo}
@@ -366,6 +396,31 @@ def compute_indicator(ind: dict, bars: dict) -> dict[str, np.ndarray]:
         v = np.asarray(bars["volume"], dtype=np.float64)
         return {"valor": v, "media": ta.sma(v, p["ma_length"])}
     raise ValueError(f"Indicador desconocido: {t}")
+
+
+def active_lines(ind: dict) -> list[list[str]]:
+    """Líneas que el indicador produce con sus parámetros (p. ej. el RSI sin suavizado no tiene media)."""
+    lines = INDICATORS[ind["type"]]["lines"]
+    if ind["type"] == "rsi":
+        mt = ind["params"].get("ma_type", "ninguna")
+        drop = {"media", "bb_superior", "bb_inferior"} if mt == "ninguna" else (
+            set() if mt == "sma_bb" else {"bb_superior", "bb_inferior"})
+        lines = [ln for ln in lines if ln[0] not in drop]
+    return lines
+
+
+def align_htf(time_ms: np.ndarray, tf_ms: int, htf_time_ms: np.ndarray, htf_ms: int,
+              values: np.ndarray) -> np.ndarray:
+    """Valor de una temporalidad mayor en cada vela del gráfico, sin mirar el futuro.
+
+    Cada vela recibe el valor de la última vela mayor ya CERRADA al cierre de esa vela
+    (como request.security de TradingView sin lookahead): el RSI de 1 h cambia solo una vez por hora.
+    """
+    j = np.searchsorted(np.asarray(htf_time_ms) + htf_ms, np.asarray(time_ms) + tf_ms, "right") - 1
+    out = np.full(np.asarray(time_ms).shape[0], np.nan)
+    ok = j >= 0
+    out[ok] = np.asarray(values, dtype=np.float64)[j[ok]]
+    return out
 
 
 def compute_indicators(cfg: StrategyConfig, bars: dict) -> dict[str, dict[str, np.ndarray]]:

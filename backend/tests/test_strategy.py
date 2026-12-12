@@ -132,7 +132,7 @@ def test_validation():
         StrategyConfig.from_dict({"indicators": [{"type": "ema"}] * 6})
     cfg = StrategyConfig.from_dict({"indicators": [{"id": "x", "type": "rsi"}], "rules": {"short_entry": {"logic": "y", "conds": [
         {"left": {"kind": "ind", "ind": "x"}, "op": "mayor", "right": {"kind": "num", "value": "70"}}]}}})
-    assert cfg.indicators[0]["params"] == {"length": 14, "source": "close"}
+    assert cfg.indicators[0]["params"] == {"length": 14, "source": "close", "ma_type": "sma", "ma_length": 14, "bb_mult": 2.0}
     assert cfg.rules["short_entry"]["conds"][0]["left"]["line"] == "valor"
 
 
@@ -300,3 +300,37 @@ def test_metrics_are_consistent():
     assert math.isclose(s["buy_hold_pct"], (bars["close"][-1] / bars["open"][0] - 1) * 100) or s["end_time"] * 1000 < bars["time"][-1]
     assert len(r["equity"]["time"]) == len(r["equity"]["equity"]) <= 5001
     assert sum(s["exit_reasons"].values()) == s["all"]["trades"]
+
+
+def test_wma_vwma_and_rsi_smoothing_match_pine():
+    from backtester.engine.strategy import align_htf, compute_indicator
+
+    rng = np.random.default_rng(3)
+    x = rng.normal(100, 5, 300)
+    v = rng.uniform(1, 10, 300)
+    n = 10
+    w = np.arange(1, n + 1, dtype=float)
+    ref_wma = pd.Series(x).rolling(n).apply(lambda a: (a * w).sum() / w.sum(), raw=True).to_numpy()
+    np.testing.assert_allclose(ta.wma(x, n), ref_wma, equal_nan=True)
+    ref_vwma = (pd.Series(x * v).rolling(n).mean() / pd.Series(v).rolling(n).mean()).to_numpy()
+    np.testing.assert_allclose(ta.vwma(x, v, n), ref_vwma, equal_nan=True)
+
+    b = walk(600, 5)
+    base = {"length": 14, "source": "close", "ma_length": 20, "bb_mult": 2.5}
+    r = ta.rsi(b["close"], 14)
+    for mt, fn in (("sma", lambda a: ta.sma(a, 20)), ("ema", lambda a: ta.ema(a, 20)),
+                   ("smma", lambda a: ta.rma(a, 20)), ("wma", lambda a: ta.wma(a, 20))):
+        out = compute_indicator({"type": "rsi", "params": {**base, "ma_type": mt}}, b)
+        np.testing.assert_allclose(out["valor"], r, equal_nan=True)
+        np.testing.assert_allclose(out["media"], fn(r), equal_nan=True)
+        assert np.isnan(out["bb_superior"]).all()
+    out = compute_indicator({"type": "rsi", "params": {**base, "ma_type": "sma_bb"}}, b)
+    dev = 2.5 * pd.Series(r).rolling(20).std(ddof=0).to_numpy()
+    np.testing.assert_allclose(out["bb_superior"], ta.sma(r, 20) + dev, rtol=1e-9, equal_nan=True)
+    np.testing.assert_allclose(out["bb_inferior"], ta.sma(r, 20) - dev, rtol=1e-9, equal_nan=True)
+
+    # alineación sin mirar el futuro: la vela de 1 h que abre a las 00:00 se ve desde la vela de 5 m que cierra a la 01:00
+    t5 = np.arange(36, dtype=np.int64) * 300_000
+    th = np.arange(3, dtype=np.int64) * 3_600_000
+    a = align_htf(t5, 300_000, th, 3_600_000, np.array([1.0, 2.0, 3.0]))
+    assert np.isnan(a[:11]).all() and a[11] == 1.0 and a[22] == 1.0 and a[23] == 2.0 and a[35] == 3.0

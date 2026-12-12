@@ -49,12 +49,12 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
   }, [])
 
   // solo los parámetros cambian los datos; los colores no
-  const calcKey = layout ? JSON.stringify(layout.indicators.map((x) => [x.id, x.type, x.params])) : null
+  const calcKey = layout ? JSON.stringify(layout.indicators.map((x) => [x.id, x.type, x.params, x.tfs ?? []])) : null
   useEffect(() => {
     if (!layout) return
     let cancel = false
     setError(null)
-    const body = { tf, limit: 5000, indicators: layout.indicators.map(({ id, type, params }) => ({ id, type, params })) }
+    const body = { tf, limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
     sendJSON('/api/chart/data', 'POST', body)
       .then((r) => (r.available && r.time.length ? r : sendJSON('/api/chart/data', 'POST', { ...body, demo: true })))
       .then((r) => { if (!cancel) setRes(r) })
@@ -68,7 +68,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
     if (loading.current || !res?.time?.length || res.demo || res.noMore || res.time.length >= 60000) return
     loading.current = true
     try {
-      const body = { tf: res.tf, end: res.time[0], limit: 5000, indicators: layout.indicators.map(({ id, type, params }) => ({ id, type, params })) }
+      const body = { tf: res.tf, end: res.time[0], limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
       const old = await sendJSON('/api/chart/data', 'POST', body)
       setRes((cur) => {
         if (cur !== res) return cur
@@ -79,7 +79,8 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
         merged.indicators = cur.indicators.map((x) => {
           const o = byId[x.id]
           if (!o) return x
-          return { ...x, lines: x.lines.map((l, j) => ({ ...l, values: (o.lines[j]?.values ?? old.time.map(() => null)).concat(l.values) })) }
+          const prev = Object.fromEntries(o.lines.map((l) => [l.key, l.values]))
+          return { ...x, lines: x.lines.map((l) => ({ ...l, values: (prev[l.key] ?? old.time.map(() => null)).concat(l.values) })) }
         })
         return merged
       })
@@ -104,7 +105,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
       <Chart data={res} layout={layout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} />
       {picker && catalog && <IndicatorPicker catalog={catalog} onPick={add} onClose={() => setPicker(false)} />}
       {editing && catalog && (
-        <IndicatorSettings ind={editing} catalog={catalog} onClose={() => setEditing(null)}
+        <IndicatorSettings ind={editing} catalog={catalog} timeframes={TIMEFRAMES} chartTf={tf} onClose={() => setEditing(null)}
           onSave={(v) => { change(layout.indicators.map((x) => (x.id === v.id ? v : x))); setEditing(null) }} />
       )}
       {res?.demo && (
