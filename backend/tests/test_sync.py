@@ -198,3 +198,50 @@ def test_store_recovers_interrupted_swap(tmp_path):
     assert st.months("um", "X", "k") == ["2024-01"]
     assert np.array_equal(st.read_month("um", "X", "k", "2024-01")["time"], cols["time"])
     assert not any(p.name.startswith(".") for p in d.parent.iterdir())
+
+
+def test_days_missing_inside_monthly_file_come_from_daily_files(svc, fake):
+    """Binance a veces omite días en el archivo mensual que sí tiene en los diarios."""
+    from datetime import timedelta
+
+    from fakebinance import BASE, make_zip
+
+    rows = []
+    d = date(2024, 1, 1)
+    while d.month == 1:
+        if d != date(2024, 1, 10):
+            rows += kline_rows(day_ms(d), day_ms(d) + 86_400_000)
+        d += timedelta(days=1)
+    fake.files[f"{BASE}/monthly/klines/DOGEUSDT/1m/DOGEUSDT-1m-2024-01.zip"] = make_zip("DOGEUSDT-1m-2024-01.zip", rows, None)
+    snap = run(svc, fake, ["klines_1m"], date(2024, 1, 1), date(2024, 1, 31))
+    assert snap["state"] == "terminado", snap
+    assert "DOGEUSDT-1m-2024-01-10.zip" in fake.zip_gets()
+    assert statuses(svc)["2024-01-10"] == "ok"
+    inv = svc.inventory("DOGEUSDT")
+    k = next(x for x in inv["datasets"] if x["kind"] == "klines_1m")
+    assert k["ranges"] == [["2024-01-01", "2024-01-31"]]
+
+
+def test_days_marked_missing_by_old_monthly_are_rechecked_once(svc, fake):
+    key = DATASETS["klines_1m"].key("DOGEUSDT")
+    run(svc, fake, ["klines_1m"], date(2024, 1, 1), date(2024, 1, 31))
+    # como lo dejaban las versiones anteriores (o un paquete de la nube): día marcado «no existe»
+    svc.repo.index.set_days(key, ["2024-01-10"], "missing", "paquete")
+    svc.repo.index.set_days(key, ["2023-12-01"], "missing", "paquete")  # antes del listado: de verdad no existe
+    fake.requests.clear()
+    snap = run(svc, fake, ["klines_1m"], date(2023, 12, 1), date(2024, 1, 31))
+    assert snap["state"] == "terminado", snap
+    st = statuses(svc)
+    assert st["2024-01-10"] == "ok" and st["2023-12-01"] == "missing"
+    # ya revisados: la siguiente vez no se vuelve a preguntar
+    fake.requests.clear()
+    run(svc, fake, ["klines_1m"], date(2023, 12, 1), date(2024, 1, 31))
+    assert not any("2024-01-10" in u or "2023-12-01" in u for _, u, _ in fake.requests)
+
+
+def test_recent_day_not_yet_published_is_rechecked(svc, fake):
+    key = DATASETS["klines_1m"].key("DOGEUSDT")
+    run(svc, fake, ["klines_1m"], date(2024, 2, 20), date(2024, 2, 28))
+    svc.repo.index.set_days(key, ["2024-03-01"], "missing", "daily")  # el diario aún no estaba publicado
+    run(svc, fake, ["klines_1m"], date(2024, 3, 1), date(2024, 3, 1))
+    assert statuses(svc)["2024-03-01"] == "ok"

@@ -29,7 +29,7 @@ from .. import __version__
 from .bars import normalize_time_ms
 from .datasets import DATASETS, DAY_MS, FAPI_BASE, SPOT_API_BASE, Dataset
 from .parse import read_zip
-from .repo import Repo, days_between
+from .repo import Repo, days_between, days_with_data
 from .store import month_bounds_ms
 
 log = logging.getLogger("backtester.sync")
@@ -75,21 +75,35 @@ class Task:
 # --------------------------------------------------------------------------------------
 # Planificación
 # --------------------------------------------------------------------------------------
+# días marcados «no existe» porque faltaban en un archivo mensual (o en un paquete hecho con él):
+# Binance a veces omite días en el mensual que sí están en los diarios.
+RECHECK_SOURCES = ("monthly", "paquete")
+RECHECK_RECENT_DAYS = 10
+
+
 def plan_dataset(repo: Repo, ds: Dataset, symbol: str, start: date, end: date, today: date) -> list[Task]:
     end = min(end, today)
     if end < start:
         return []
     status = repo.index.day_status(ds.key(symbol), start.isoformat(), end.isoformat())
+    sources = repo.index.day_sources(ds.key(symbol), start.isoformat(), end.isoformat())
+    first = repo.index.first_ok_day(ds.key(symbol)) or "9999"
     need: list[str] = []
+    recheck: list[str] = []
     for d in days_between(start, end):
         st = status.get(d)
+        recent = (today - date.fromisoformat(d)).days <= RECHECK_RECENT_DAYS  # Binance publica con retraso
+        if (st == "missing" and ds.has_daily and first < d < today.isoformat()
+                and (sources.get(d) in RECHECK_SOURCES or recent)):
+            recheck.append(d)  # faltaba en el archivo mensual: se busca su archivo diario una vez
+            continue
         if st in ("ok", "missing"):
             continue
         if st == "api" and (today - date.fromisoformat(d)).days < 2:
             continue  # todavía no tiene sentido buscarlo en el archivo
         need.append(d)
     if not need:
-        return []
+        return [Task(ds, symbol, "daily", d, [d], ds.daily_url(symbol, d)) for d in recheck]
 
     by_month: dict[str, list[str]] = {}
     for d in need:
@@ -111,6 +125,7 @@ def plan_dataset(repo: Repo, ds: Dataset, symbol: str, start: date, end: date, t
             tasks.append(Task(ds, symbol, "api", f"{past[0]}..{past[-1]}", past))
         if today.isoformat() in mdays and ds.api:
             tasks.append(Task(ds, symbol, "api", f"{today}..{today}", [today.isoformat()]))
+    tasks.extend(Task(ds, symbol, "daily", d, [d], ds.daily_url(symbol, d)) for d in recheck)
     return tasks
 
 
@@ -195,6 +210,7 @@ class SyncJob:
         self._lock = threading.Lock()
         self._cancel = False
         self._paused = False
+        self._daily_retry: list[Task] = []
         self._loop: asyncio.AbstractEventLoop | None = None
         self._run_event: asyncio.Event | None = None
         self._thread: threading.Thread | None = None
@@ -368,6 +384,19 @@ class SyncJob:
         for r in results:
             if isinstance(r, Cancelled):
                 raise r
+        # días que faltaban dentro de los archivos mensuales: se completan con los diarios
+        while self._daily_retry:
+            with self._lock:
+                retry, self._daily_retry = self._daily_retry, []
+            more, more_api = await self._resolve_sizes(retry)
+            api += more_api
+            with self._lock:
+                self.progress.total_files += len(more) + len(more_api)
+                self.progress.total_bytes += sum(t.size or 0 for t in more)
+            results = await asyncio.gather(*(guarded(t) for t in more), return_exceptions=True)
+            for r in results:
+                if isinstance(r, Cancelled):
+                    raise r
         for t in api:
             await self._checkpoint()
             await self._do_api(t)
@@ -527,7 +556,15 @@ class SyncJob:
 
     def _convert(self, t: Task, zip_path: Path) -> tuple[int, int]:
         cols, dups = read_zip(t.ds.parser, zip_path)
-        disk = self.repo.ingest(t.ds, t.symbol, cols, t.days, "ok", t.source, dups=dups)
+        days = t.days
+        if t.source == "monthly" and t.ds.has_daily:
+            present = days_with_data(cols["time"])
+            absent = [d for d in t.days if d not in present and d < self.today.isoformat()]
+            if absent:  # el mensual no trae esos días: se piden sus archivos diarios
+                days = [d for d in t.days if d in present]
+                with self._lock:
+                    self._daily_retry += [Task(t.ds, t.symbol, "daily", d, [d], t.ds.daily_url(t.symbol, d)) for d in absent]
+        disk = self.repo.ingest(t.ds, t.symbol, cols, days, "ok", t.source, dups=dups)
         return int(cols["time"].shape[0]), disk
 
     # --- API pública --------------------------------------------------------------------

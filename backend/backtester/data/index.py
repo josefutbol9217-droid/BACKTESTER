@@ -76,6 +76,14 @@ class Index:
             ).fetchall()
         return dict(rows)
 
+    def day_sources(self, dataset: str, start_day: str, end_day: str) -> dict[str, str]:
+        with self._lock:
+            rows = self._con.execute(
+                "SELECT day, source FROM days WHERE dataset=? AND day BETWEEN ? AND ?",
+                (dataset, start_day, end_day),
+            ).fetchall()
+        return dict(rows)
+
     def set_days(self, dataset: str, days: list[str], status: str, source: str) -> None:
         now = _now()
         with self._lock:
@@ -86,6 +94,14 @@ class Index:
                 [(dataset, d, status, source, now) for d in days],
             )
             self._con.commit()
+
+    def first_ok_day(self, dataset: str) -> str | None:
+        """Primer día con datos (los «no existe» anteriores son de antes del listado)."""
+        with self._lock:
+            row = self._con.execute(
+                "SELECT MIN(day) FROM days WHERE dataset=? AND status IN ('ok', 'api', 'partial')", (dataset,)
+            ).fetchone()
+        return row[0] if row else None
 
     def all_days(self, dataset: str) -> list[tuple[str, str]]:
         with self._lock:
