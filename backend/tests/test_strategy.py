@@ -251,6 +251,54 @@ def test_break_even_stop_after_reaching_profit():
     assert t3["reason"] == "trailing stop"
 
 
+def test_rebuys_average_price_and_exit_on_average():
+    """Recompras: con la posición abierta y la regla de recompra cumplida (y 2 % de distancia) se suma margen
+    (×2 cada vez); el precio de entrada pasa a ser el promedio y la salida se compara con él."""
+    c = np.concatenate([np.full(10, 0.11), [0.12], [0.115, 0.11, 0.105, 0.10, 0.095, 0.09, 0.085], np.full(5, 0.10),
+                        [0.11] * 5])
+    bars = bars_from(c)
+    rules = {"long_entry": price_rule("mayor", 0.115), "long_exit": price_rule("cruza_arriba", 0.1035),
+             "long_add": price_rule("menor", 0.1125), "short_entry": {"logic": "y", "conds": []},
+             "short_exit": {"logic": "y", "conds": []}}
+    cfg = simple_cfg(rules=rules, size_value=10, dca_max=3, dca_size_pct=100, dca_mult=2, dca_min_dist_pct=2,
+                     close_at_end=True)
+    r = run_strategy(None, cfg, bars=bars)
+    t = list(trade_rows(r["_trades"]))
+    assert len(t) == 1
+    t = t[0]
+    # entrada a 0.12; recompras en las aperturas 0.11, 0.105 y 0.10 (máximo 3)
+    assert t["adds"] == 3
+    assert t["first_entry_price"] == pytest.approx(0.12)
+    m0 = math.floor(100 / 0.12) * 0.12  # margen real de la entrada: base de las recompras
+    qs = [math.floor(100 / 0.12), math.floor(m0 / 0.11), math.floor(2 * m0 / 0.105), math.floor(4 * m0 / 0.10)]
+    avg = sum(q * p for q, p in zip(qs, (0.12, 0.11, 0.105, 0.10))) / sum(qs)
+    assert t["qty"] == sum(qs)
+    assert t["entry_price"] == pytest.approx(avg)
+    assert t["exit_price"] == pytest.approx(0.11) and t["pnl"] > 0
+    s = r["summary"]
+    assert s["rebuys"] == 3 and s["trades_with_rebuys"] == 1 and s["max_rebuys"] == 3
+    assert s["max_margin"] == pytest.approx(sum(q * p for q, p in zip(qs, (0.12, 0.11, 0.105, 0.10))))
+    # sin recompras la misma operación pierde
+    t0 = list(trade_rows(run_strategy(None, simple_cfg(rules=rules, size_value=10), bars=bars)["_trades"]))[0]
+    assert t0["adds"] == 0 and t0["pnl"] < 0
+
+
+def test_rebuy_needs_free_margin_and_moves_stop_loss():
+    c = np.concatenate([np.full(10, 0.11), [0.12], np.linspace(0.115, 0.104, 6), np.full(3, 0.104)])
+    rules = {"long_entry": price_rule("mayor", 0.115), "long_exit": {"logic": "y", "conds": []},
+             "long_add": price_rule("menor", 0.11), "short_entry": {"logic": "y", "conds": []},
+             "short_exit": {"logic": "y", "conds": []}}
+    # 100 % del capital en la entrada: no queda margen para recomprar
+    r = run_strategy(None, simple_cfg(rules=rules, dca_max=2), bars=bars_from(c))
+    assert list(trade_rows(r["_trades"]))[0]["adds"] == 0 and r["summary"]["skipped_entries"] >= 1
+    # SL 10 % desde 0.12 = 0.108: sin recompra salta; con recompra a 0.1084 el SL pasa a ≈0.1025 y no salta
+    base = dict(rules=rules, size_value=30, sl_mode="pct", sl_value=10)
+    t_no = list(trade_rows(run_strategy(None, simple_cfg(**base), bars=bars_from(c))["_trades"]))[0]
+    assert t_no["reason"] == "stop loss"
+    t = list(trade_rows(run_strategy(None, simple_cfg(**base, dca_max=1), bars=bars_from(c))["_trades"]))[0]
+    assert t["adds"] == 1 and t["reason"] != "stop loss"
+
+
 def test_liquidation_isolated_with_mark(tmp_path):
     repo = Repo(tmp_path / "d")
     c = np.concatenate([np.full(10, 0.1), [0.11], np.full(5, 0.11), np.linspace(0.11, 0.09, 40)])

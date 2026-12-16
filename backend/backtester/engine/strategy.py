@@ -82,7 +82,8 @@ OPERATORS = {
 }
 PRICE_FIELDS = {"close": "Cierre", "open": "Apertura", "high": "Máximo", "low": "Mínimo",
                 "hl2": "(Máx+Mín)/2", "hlc3": "(Máx+Mín+Cierre)/3", "ohlc4": "(A+M+m+C)/4", "volume": "Volumen"}
-GROUPS = {"long_entry": "Entrada long", "long_exit": "Salida long", "short_entry": "Entrada short", "short_exit": "Salida short"}
+GROUPS = {"long_entry": "Entrada long", "long_exit": "Salida long", "short_entry": "Entrada short", "short_exit": "Salida short",
+          "long_add": "Recompra long", "short_add": "Recompra short"}
 DIRECTIONS = ("ambos", "long", "short")
 SIZE_MODES = {"pct": 0, "usdt": 1, "doge": 2}
 DIST_MODES = {"no": 0, "pct": 1, "puntos": 2, "atr": 3}
@@ -142,6 +143,11 @@ class StrategyConfig:
     trail_value: float = 2.0
     be_mode: str = "no"         # stop a break-even: cuando la ganancia llega a esta distancia, el SL pasa a la entrada
     be_value: float = 1.0
+    # recompras (DCA): con la posición abierta, si se cumple la regla de recompra se suma a la posición
+    dca_max: int = 0              # recompras como máximo por operación (0 = sin recompras)
+    dca_size_pct: float = 100.0   # margen de la primera recompra, en % del margen de la entrada
+    dca_mult: float = 1.0         # cada recompra siguiente multiplica el margen por esto
+    dca_min_dist_pct: float = 0.0  # el precio debe estar al menos este % en contra de la última compra
     atr_length: int = 14
     tp_limit: bool = True  # TP como orden límite (maker, sin deslizamiento)
     tp_fill: str = "cruce"  # el TP límite se llena si el precio lo pasa por 1 tick («cruce») o con tocarlo
@@ -210,6 +216,15 @@ class StrategyConfig:
             num(f"{m}_value", 0)
             if getattr(self, f"{m}_mode") != "no" and getattr(self, f"{m}_value") <= 0:
                 raise ValueError(f"El valor de «{m}» debe ser mayor que 0")
+        try:
+            self.dca_max = int(self.dca_max)
+        except (TypeError, ValueError):
+            raise ValueError("Las recompras deben ser un número entero") from None
+        if not 0 <= self.dca_max <= 50:
+            raise ValueError("Las recompras deben estar entre 0 y 50")
+        num("dca_size_pct", 0.0001, 100000)
+        num("dca_mult", 0.01, 100)
+        num("dca_min_dist_pct", 0, 99)
         if self.sl_mode == "pct" and self.sl_value >= 100:
             raise ValueError("El stop loss en % debe ser menor que 100")
         if self.trail_mode == "pct" and self.trail_value >= 100:
@@ -474,7 +489,8 @@ def build_signals(cfg: StrategyConfig, bars: dict, inds: dict | None = None) -> 
     if inds is None:
         inds = compute_indicators(cfg, bars)
     sig = np.zeros(n, dtype=np.int8)
-    for bit, g in ((1, "long_entry"), (2, "long_exit"), (4, "short_entry"), (8, "short_exit")):
+    for bit, g in ((1, "long_entry"), (2, "long_exit"), (4, "short_entry"), (8, "short_exit"), (16, "long_add"),
+                   (32, "short_add")):
         sig |= np.where(eval_group(cfg.rules[g], bars, inds, n), bit, 0).astype(np.int8)
     return sig
 
@@ -506,6 +522,10 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
         prm[pm] = mode
         v = getattr(cfg, f"{m}_value")
         prm[pv] = v / 100 if mode == 1 else v
+    prm[K.P_DCAN] = cfg.dca_max
+    prm[K.P_DCAS] = cfg.dca_size_pct / 100
+    prm[K.P_DCAM] = cfg.dca_mult
+    prm[K.P_DCAD] = cfg.dca_min_dist_pct / 100
     prm[K.P_TPMAKER] = 1.0 if cfg.tp_limit else 0.0
     prm[K.P_CROSS] = cfg.tick if (cfg.tp_limit and cfg.tp_fill == "cruce") else 0.0
     prm[K.P_ALONG] = 1.0 if cfg.direction in ("ambos", "long") else 0.0
@@ -785,6 +805,10 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
         "fees": float(st[K.S_FEES]),
         "funding": float(st[K.S_FUND]),
         "liquidations": int(st[K.S_LIQS]),
+        "rebuys": int(st[K.S_ADDS]),
+        "trades_with_rebuys": int((tr[:, K.T_ADDS] > 0).sum()) if tr.shape[0] else 0,
+        "max_rebuys": int(tr[:, K.T_ADDS].max()) if tr.shape[0] else 0,
+        "max_margin": float(tr[:, K.T_MARGIN].max()) if tr.shape[0] else 0.0,
         "skipped_entries": int(st[K.S_SKIP]),
         "ambiguous_exits": int(st[K.S_AMBIG]),
         "open_at_end": open_at_end,
@@ -799,6 +823,8 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
     }
 
     warnings = []
+    if cfg.dca_max > 0 and not (cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"]):
+        warnings.append("Activaste recompras pero no pusiste ninguna regla de recompra: no se hizo ninguna.")
     if warm_have < 50:
         warnings.append("Hay pocas velas antes de la fecha de inicio: los indicadores de las primeras velas pueden "
                         "diferir un poco de TradingView. Descarga datos de unos días antes del inicio.")
@@ -810,8 +836,8 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
         warnings.append(f"{summary['ambiguous_exits']} operación(es) tocaron el SL y el TP en la misma vela de 1 m sin datos de 1 s: "
                         "se asumió que primero tocó el stop (regla conservadora). Están marcadas en la lista.")
     if summary["skipped_entries"]:
-        warnings.append(f"{summary['skipped_entries']} entrada(s) no se hicieron: la orden quedaba por debajo de "
-                        f"{MIN_NOTIONAL:.0f} USDT (mínimo de Binance) o no alcanzaba el capital.")
+        warnings.append(f"{summary['skipped_entries']} entrada(s) o recompra(s) no se hicieron: la orden quedaba por debajo de "
+                        f"{MIN_NOTIONAL:.0f} USDT (mínimo de Binance) o no alcanzaba el capital libre.")
     has_mark_any, no_mark_days = mark_info
     if summary["liquidations"]:
         warnings.append(f"La estrategia fue liquidada {summary['liquidations']} vez/veces (margen aislado).")
@@ -875,6 +901,8 @@ def trade_rows(tr: np.ndarray, offset: int = 0, limit: int | None = None, tf_ms:
             "qty": q,
             "value": q * ep,
             "margin": margin,
+            "adds": int(r[K.T_ADDS]) if r.shape[0] > K.T_ADDS else 0,
+            "first_entry_price": float(r[K.T_EP0]) if r.shape[0] > K.T_EP0 and r[K.T_EP0] else ep,
             "pnl": float(r[K.T_PNL]),
             "pnl_pct": float(r[K.T_PNL]) / margin * 100 if margin else None,
             "fees": float(r[K.T_FEES]),

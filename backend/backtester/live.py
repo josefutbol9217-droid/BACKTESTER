@@ -449,14 +449,19 @@ class LiveRunner:
         sig = build_signals(self.cfg, b)
         s = int(sig[-1])
         self.last_bar = int(b["time"][-1])
-        names = [nm for bit, nm in ((1, "entrada long"), (2, "salida long"), (4, "entrada short"), (8, "salida short"))
-                 if s & bit]
+        names = [nm for bit, nm in ((1, "entrada long"), (2, "salida long"), (4, "entrada short"), (8, "salida short"),
+                                    (16, "recompra long"), (32, "recompra short")) if s & bit]
         self.last_signal = {"bar": _iso(self.last_bar), "close": float(b["close"][-1]), "signals": names}
         side = self.pos["side"]
         tgt = target_side(side, s, self.along, self.ashort)
-        if tgt == side:
-            return
         atr = ta.atr(b, self.cfg.atr_length)[-1] if n else np.nan
+        if tgt == side:
+            p = self.pos
+            if side != 0 and p.get("n_add", 0) < self.cfg.dca_max and s & (16 if side > 0 else 32):
+                close = float(b["close"][-1])
+                if side * (p["last_fill"] - close) >= p["last_fill"] * self.cfg.dca_min_dist_pct / 100:
+                    self.add_to_position(float(atr))
+            return
         if side != 0:
             self.close_position("señal de salida" if tgt == 0 else "señal contraria (reversa)")
         if tgt != 0:
@@ -483,6 +488,36 @@ class LiveRunner:
         self.event(f"Abierta {'LONG' if side > 0 else 'SHORT'} {r['qty']:g} {self.symbol} a {px:.5f}"
                    + (f" ({', '.join(extra)})" if extra else ""), "orden")
 
+    def add_to_position(self, atr: float = float("nan")):
+        """Recompra (DCA): suma a la posición; SL/TP/break-even pasan a calcularse desde el precio promedio."""
+        p = self.pos
+        side = p["side"]
+        price = self.c.last_price(self.symbol)
+        margin = p["base_margin"] * self.cfg.dca_size_pct / 100 * self.cfg.dca_mult ** p["n_add"]
+        step = self.rules["step"]
+        qty = round(math.floor(margin * self.leverage / price / step + 1e-9) * step, 8)
+        if qty <= 0 or qty * price < self.rules["min_notional"]:
+            self.event(f"Recompra omitida: {qty} DOGE a {price} no llega al mínimo de Binance.", "aviso")
+            return
+        bal = self.c.balance_usdt()
+        if bal["available"] < qty * price / self.leverage:
+            self.event(f"Recompra omitida: no hay margen libre ({bal['available']:.2f} USDT).", "aviso")
+            return
+        r = self.c.market(self.symbol, "BUY" if side > 0 else "SELL", qty)
+        px = r["price"] or price
+        q0 = p["qty"]
+        avg = (q0 * p["entry"] + r["qty"] * px) / (q0 + r["qty"])
+        keep = {k: p[k] for k in ("opened", "base_margin", "first_entry", "ext", "trail", "trail_d", "be_on", "sl")}
+        n_add = p["n_add"] + 1
+        self._set_open(side, q0 + r["qty"], avg, atr)
+        np_ = self.pos
+        np_.update(opened=keep["opened"], base_margin=keep["base_margin"], first_entry=keep["first_entry"],
+                   n_add=n_add, last_fill=px, ext=keep["ext"], trail=keep["trail"], trail_d=keep["trail_d"])
+        if keep["be_on"]:
+            np_.update(be_on=True, be_trig=None, sl=keep["sl"])
+        self.event(f"Recompra #{n_add}: {r['qty']:g} {self.symbol} a {px:.5f} · precio promedio {avg:.5f}"
+                   + (f" · SL {np_['sl']:.5f}" if np_["sl"] else "") + (f" · TP {np_['tp']:.5f}" if np_["tp"] else ""), "orden")
+
     def _set_open(self, side: int, qty: float, px: float, atr: float | None):
         cfg = self.cfg
         a = atr if atr is not None else float("nan")
@@ -493,7 +528,8 @@ class LiveRunner:
         self.pos = {"side": side, "qty": qty, "entry": px, "opened": self.clock() * 1000,
                     "sl": px - side * d_sl if d_sl else None, "tp": px + side * d_tp if d_tp else None,
                     "trail_d": d_tr, "ext": px, "trail": (px - side * d_tr) if d_tr else None,
-                    "be_trig": px + side * d_be if d_be else None, "be_on": False}
+                    "be_trig": px + side * d_be if d_be else None, "be_on": False,
+                    "n_add": 0, "last_fill": px, "first_entry": px, "base_margin": qty * px / self.leverage}
 
     def _check_stops(self, price: float):
         p = self.pos
@@ -548,7 +584,7 @@ class LiveRunner:
                                     "entry": p["entry"], "exit": exit_px, "opened": _iso(p["opened"]),
                                     "closed": _iso(self.clock() * 1000), "pnl": round(pnl, 6),
                                     "pnl_pct": round(pnl / (p["qty"] * p["entry"] / self.leverage) * 100, 3),
-                                    "reason": reason})
+                                    "reason": reason, "adds": p.get("n_add", 0)})
         self.pos = {"side": 0, "qty": 0.0, "entry": None, "opened": None, "sl": None, "tp": None,
                     "trail_d": None, "ext": None, "trail": None}
 

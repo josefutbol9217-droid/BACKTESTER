@@ -16,7 +16,11 @@ const GROUP_HELP = {
   long_exit: 'Cierra el long en la apertura siguiente. Vacío: el long solo sale por SL/TP/trailing o por una entrada short.',
   short_entry: 'Si se cumple al cierre de una vela, vende (short) en la apertura de la siguiente.',
   short_exit: 'Cierra el short en la apertura siguiente. Vacío: solo sale por SL/TP/trailing o por una entrada long.',
+  long_add: 'Con un long abierto: si se cumple al cierre, compra más en la apertura siguiente (precio promedio).',
+  short_add: 'Con un short abierto: si se cumple al cierre, vende más en la apertura siguiente (precio promedio).',
 }
+const EMPTY_GROUP = { logic: 'y', conds: [] }
+const ADD_GROUPS = ['long_add', 'short_add']
 const DIST_LABEL = { no: 'No usar', pct: '%', puntos: 'Puntos', atr: '× ATR' }
 const DIST_HINT = { pct: '% del precio de entrada.', puntos: 'Distancia en precio (USDT por DOGE).', atr: 'Múltiplos del ATR de la vela de la señal.' }
 
@@ -143,6 +147,23 @@ function DistField({ label, mode, value, onMode, onValue, hint }) {
   )
 }
 
+// Cuánto margen usa la estrategia si se hacen todas las recompras (con el capital inicial).
+function DcaPlan({ cfg }) {
+  const n = Number(cfg.dca_max) || 0
+  const first = cfg.size_mode === 'pct' ? cfg.capital * cfg.size_value / 100 : cfg.size_mode === 'usdt' ? cfg.size_value : null
+  if (first == null || !(n > 0)) return null
+  const steps = [first]
+  for (let k = 0; k < n; k++) steps.push(first * (cfg.dca_size_pct ?? 100) / 100 * (cfg.dca_mult ?? 1) ** k)
+  const total = steps.reduce((a, b) => a + b, 0)
+  const over = total > cfg.capital
+  return (
+    <p className={`small ${over ? 'warn' : 'muted'}`}>
+      Margen por compra: {steps.map((m) => usd(m)).join(' → ')} USDT · total con todas las recompras <b>{usd(total)} USDT</b>
+      {' '}({num(total / cfg.capital * 100, 1)} % del capital){over ? ' — no alcanza el capital: las últimas recompras se omitirán.' : ''}
+    </p>
+  )
+}
+
 function Editor({ cfg, set, cat }) {
   const f = (k) => (v) => set({ ...cfg, [k]: v })
   const inds = cfg.indicators
@@ -187,11 +208,43 @@ function Editor({ cfg, set, cat }) {
       <h4>Reglas</h4>
       <p className="muted small">Las condiciones se revisan al cierre de cada vela y la orden se ejecuta en la apertura de la vela siguiente (a mercado).</p>
       <div className="rules-grid">
-        {Object.keys(cat.groups).map((g) => (
-          <RuleGroup key={g} name={g} grp={cfg.rules[g]} set={setGroup(g)} cat={cat} indicators={inds}
+        {Object.keys(cat.groups).filter((g) => !ADD_GROUPS.includes(g)).map((g) => (
+          <RuleGroup key={g} name={g} grp={cfg.rules[g] ?? EMPTY_GROUP} set={setGroup(g)} cat={cat} indicators={inds}
             disabled={(cfg.direction === 'long' && g.startsWith('short')) || (cfg.direction === 'short' && g.startsWith('long'))} />
         ))}
       </div>
+
+      <h4>Recompras (DCA)</h4>
+      <p className="muted small">Con la posición abierta, cada vez que se cumple la regla de recompra se suma a la posición en la apertura
+        siguiente. El SL, el TP y el break-even pasan a calcularse desde el <b>precio promedio</b>, y el precio de liquidación se recalcula
+        con todo el margen. Deja capital libre: con el tamaño al 100 % no queda margen para recomprar.</p>
+      <div className="form-grid">
+        <Field label="Recompras como máximo por operación" hint="0 = sin recompras.">
+          <NumInput value={cfg.dca_max ?? 0} step="1" onChange={f('dca_max')} />
+        </Field>
+        {(cfg.dca_max ?? 0) > 0 && <>
+          <Field label="Margen de la primera recompra (% de la entrada)" hint="100 = el mismo margen que la entrada.">
+            <NumInput value={cfg.dca_size_pct ?? 100} onChange={f('dca_size_pct')} />
+          </Field>
+          <Field label="Multiplicador de cada recompra" hint="1 = todas iguales · 2 = cada una el doble de la anterior.">
+            <NumInput value={cfg.dca_mult ?? 1} onChange={f('dca_mult')} />
+          </Field>
+          <Field label="Distancia mínima en contra (%)" hint="El precio debe estar al menos este % peor que la última compra.">
+            <NumInput value={cfg.dca_min_dist_pct ?? 0} onChange={f('dca_min_dist_pct')} />
+          </Field>
+        </>}
+      </div>
+      {(cfg.dca_max ?? 0) > 0 && (
+        <>
+          <DcaPlan cfg={cfg} />
+          <div className="rules-grid">
+            {ADD_GROUPS.map((g) => (
+              <RuleGroup key={g} name={g} grp={cfg.rules[g] ?? EMPTY_GROUP} set={setGroup(g)} cat={cat} indicators={inds}
+                disabled={(cfg.direction === 'long' && g.startsWith('short')) || (cfg.direction === 'short' && g.startsWith('long'))} />
+            ))}
+          </div>
+        </>
+      )}
 
       <h4>Capital y riesgo</h4>
       <div className="form-grid">
@@ -282,6 +335,10 @@ function Summary({ r }) {
         {s.worst_adverse_pct != null && (
           <Stat label="Peor caída en contra de una operación" value={`${num(s.worst_adverse_pct, 2)} %`} cls="neg"
             sub={`operación #${s.worst_adverse_trade} · aguanta sin liquidarse hasta ×${s.safe_leverage} de apalancamiento`} />
+        )}
+        {s.rebuys > 0 && (
+          <Stat label="Recompras" value={`${num(s.rebuys, 0)} en ${num(s.trades_with_rebuys, 0)} operaciones`}
+            sub={`máximo ${s.max_rebuys} en una operación · margen máximo usado ${usd(s.max_margin)} USDT`} />
         )}
         <Stat label="Operación promedio" value={`${usd(a.avg_trade)} USDT`} cls={signCls(a.avg_trade)} />
         <Stat label="Ganancia prom. / pérdida prom." value={`${usd(a.avg_win)} / ${usd(a.avg_loss)}`} sub={a.win_loss_ratio == null ? null : `relación ${num(a.win_loss_ratio, 2)}`} />
@@ -470,7 +527,7 @@ function Trades({ sid, total, onPick, picked }) {
               <td className={signCls(r.pnl)}>{usd(r.pnl)}</td>
               <td className={signCls(r.pnl)}>{pct(r.pnl_pct)}</td>
               <td><span className="ok">{usd(r.runup)}</span> / <span className="neg">{usd(r.drawdown)}</span></td>
-              <td>{r.bars}</td><td>{r.reason}</td>
+              <td>{r.bars}</td><td>{r.reason}{r.adds > 0 && <small className="muted" title={`entrada inicial ${num(r.first_entry_price)}; el precio mostrado es el promedio`}> · {r.adds} recompra{r.adds > 1 ? 's' : ''}</small>}</td>
               <td className={signCls(r.cum_pnl)}>{usd(r.cum_pnl)}</td>
             </tr>
           ))}

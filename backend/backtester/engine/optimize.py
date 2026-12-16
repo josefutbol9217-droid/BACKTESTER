@@ -42,7 +42,11 @@ OBJECTIVES = {
 }
 RISK_PARAMS = {"leverage": ("Apalancamiento", 1, 125, "float"), "sl_value": ("Stop loss", 0, 1e9, "float"),
                "tp_value": ("Take profit", 0, 1e9, "float"), "trail_value": ("Trailing", 0, 1e9, "float"),
-               "be_value": ("Break-even (ganancia que lo activa)", 0, 1e9, "float")}
+               "be_value": ("Break-even (ganancia que lo activa)", 0, 1e9, "float"),
+               "dca_max": ("Recompras: máximo por operación", 0, 50, "int"),
+               "dca_size_pct": ("Recompras: margen de la primera (% de la entrada)", 0.0001, 100000, "float"),
+               "dca_mult": ("Recompras: multiplicador", 0.01, 100, "float"),
+               "dca_min_dist_pct": ("Recompras: distancia mínima (%)", 0, 99, "float")}
 
 
 # --- qué se puede optimizar ---------------------------------------------------------------------
@@ -67,7 +71,11 @@ def parameters(config: dict) -> list[dict]:
                                 "value": op["value"], "kind": "float",
                                 "min": -1e12, "max": 1e12})
     for key, (label, lo, hi, kind) in RISK_PARAMS.items():
-        if key == "leverage" or getattr(cfg, key.replace("_value", "_mode")) != "no":
+        if key.startswith("dca_"):
+            show = cfg.dca_max > 0 and bool(cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"])
+        else:
+            show = key == "leverage" or getattr(cfg, key.replace("_value", "_mode")) != "no"
+        if show:
             out.append({"path": f"risk:{key}", "label": label, "value": getattr(cfg, key), "kind": kind, "min": lo, "max": hi})
     return out
 
@@ -83,7 +91,7 @@ def _operand(op) -> str:
 
 
 _GROUP_NAMES = {"long_entry": "entrada long", "long_exit": "salida long", "short_entry": "entrada short",
-                "short_exit": "salida short"}
+                "short_exit": "salida short", "long_add": "recompra long", "short_add": "recompra short"}
 
 
 def apply_value(config: dict, path: str, value) -> dict:

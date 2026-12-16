@@ -171,6 +171,27 @@ def test_stop_loss_is_watched_between_bars(fake):
     assert fake.orders[-1]["reduce"] and r.trades[-1]["reason"] == "stop loss"
 
 
+def test_rebuy_on_demo_averages_and_moves_stop(fake):
+    rules = {"long_entry": rule("mayor", 0.12), "long_exit": rule("mayor", 0.2), "long_add": rule("menor", 0.12),
+             "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}
+    r = runner(fake, make_cfg(rules=rules, sl_mode="pct", sl_value=10, dca_max=1, dca_size_pct=100, dca_mult=2,
+                              dca_min_dist_pct=5))
+    r.prepare()
+    r.last_bar = (fake.now // MIN - 1) * MIN
+    advance(fake, r, 1, close=0.13)  # entrada: 76 DOGE a 0.13
+    advance(fake, r, 1, close=0.1199)  # −7.8 % y < 0.12: recompra con el mismo margen (≈9.88 USDT × 10 ÷ 0.1199)
+    assert fake.orders[-1] == {"side": "BUY", "qty": 82.0, "reduce": False, "price": 0.1199}
+    avg = (76 * 0.13 + 82 * 0.1199) / 158
+    assert r.pos["qty"] == 158 and r.pos["entry"] == pytest.approx(avg) and r.pos["n_add"] == 1
+    assert r.pos["sl"] == pytest.approx(avg * 0.9)
+    advance(fake, r, 1, close=0.115)  # máximo 1 recompra (y el SL nuevo, ≈0.1123, no se toca)
+    assert len(fake.orders) == 2
+    fake.price = 0.21
+    advance(fake, r, 1, close=0.21)
+    assert fake.orders[-1]["reduce"] and fake.orders[-1]["qty"] == 158
+    assert r.trades[-1]["adds"] == 1 and r.trades[-1]["pnl"] == pytest.approx(158 * (0.21 - avg))
+
+
 def test_checks_before_starting(fake):
     r = runner(fake, margin=0.4, lev=10)  # 4 USDT < 5 USDT mínimo
     with pytest.raises(live.LiveError, match="mínimo"):

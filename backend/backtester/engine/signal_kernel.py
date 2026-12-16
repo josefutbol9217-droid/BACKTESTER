@@ -57,7 +57,13 @@ S_LIQS = 31
 S_BETRIG = 32   # precio que activa el stop a break-even (nan = sin activar o ya activado)
 S_BEON = 33     # el stop fijo ya está en break-even
 S_BEPX = 34     # precio del stop a break-even
-S_SIZE = 35
+S_NADD = 35     # recompras hechas en la operación abierta
+S_BASEM = 36    # margen de la entrada inicial (base del tamaño de las recompras)
+S_LASTF = 37    # precio de la última compra/venta de la posición (entrada o recompra)
+S_EP0 = 38      # precio de la entrada inicial
+S_PADD = 39     # hay una recompra pendiente para la próxima apertura
+S_ADDS = 40     # recompras totales
+S_SIZE = 41
 
 # --- parámetros -------------------------------------------------------------------------------
 P_MAKER = 0
@@ -85,7 +91,11 @@ P_FUND = 21
 P_TFMS = 22
 P_BEM = 23      # stop a break-even: 0 no, 1 %, 2 puntos, 3 ATR (distancia a favor que lo activa)
 P_BEV = 24
-P_SIZE = 25
+P_DCAN = 25     # recompras: máximo por operación (0 = sin recompras)
+P_DCAS = 26     # margen de la primera recompra, como fracción del margen de la entrada
+P_DCAM = 27     # multiplicador del margen de cada recompra siguiente
+P_DCAD = 28     # distancia mínima en contra desde la última compra (fracción del precio)
+P_SIZE = 29
 
 # --- operaciones ------------------------------------------------------------------------------
 T_SIDE = 0
@@ -104,7 +114,9 @@ T_WORST = 12
 T_EI = 13
 T_XI = 14
 T_MARGIN = 15
-T_NCOL = 16
+T_ADDS = 16     # recompras de la operación
+T_EP0 = 17      # precio de la entrada inicial (T_EP es el precio promedio)
+T_NCOL = 18
 
 R_SIGNAL = 0
 R_SL = 1
@@ -196,6 +208,8 @@ def _close(st, prm, px, fee_rate, t, i, reason, flags, trades):
         trades[k, T_EI] = st[S_ENT_I]
         trades[k, T_XI] = i
         trades[k, T_MARGIN] = st[S_MARGIN]
+        trades[k, T_ADDS] = st[S_NADD]
+        trades[k, T_EP0] = st[S_EP0]
         st[S_NT] = k + 1
     st[S_SIDE] = 0
     st[S_QTY] = 0.0
@@ -205,6 +219,7 @@ def _close(st, prm, px, fee_rate, t, i, reason, flags, trades):
     st[S_FLAGS] = 0
     st[S_BETRIG] = np.nan
     st[S_BEON] = 0
+    st[S_PADD] = 0
 
 
 @njit(cache=_CACHE)
@@ -233,6 +248,8 @@ def _liquidate(st, prm, t, i, flags, trades):
         trades[k, T_EI] = st[S_ENT_I]
         trades[k, T_XI] = i
         trades[k, T_MARGIN] = st[S_MARGIN]
+        trades[k, T_ADDS] = st[S_NADD]
+        trades[k, T_EP0] = st[S_EP0]
         st[S_NT] = k + 1
     st[S_LIQS] += 1
     st[S_SIDE] = 0
@@ -243,6 +260,7 @@ def _liquidate(st, prm, t, i, flags, trades):
     st[S_FLAGS] = 0
     st[S_BETRIG] = np.nan
     st[S_BEON] = 0
+    st[S_PADD] = 0
 
 
 @njit(cache=_CACHE)
@@ -290,31 +308,84 @@ def _open(st, prm, side, raw_price, t, i, atr):
     st[S_FLAGS] = 0
     st[S_BEST] = px
     st[S_WORST] = px
-    d = _distance(prm[P_SLM], prm[P_SLV], px, atr)
-    st[S_SL] = px - side * d if d == d else np.nan
-    d = _distance(prm[P_TPM], prm[P_TPV], px, atr)
-    st[S_TP] = px + side * d if d == d else np.nan
+    st[S_NADD] = 0
+    st[S_BASEM] = margin
+    st[S_LASTF] = px
+    st[S_EP0] = px
+    st[S_PADD] = 0
+    _set_exits(st, prm, side, px, atr)
     st[S_TRSTOP] = np.nan
     st[S_TRD] = 0.0
-    st[S_BEON] = 0
-    st[S_BETRIG] = np.nan
-    if prm[P_BEM] != 0:
-        d = _distance(prm[P_BEM], prm[P_BEV], px, atr)
-        if d == d and d > 0:
-            st[S_BETRIG] = px + side * d
-            st[S_BEPX] = px * (1.0 + side * (2.0 * prm[P_TAKER] + prm[P_SLIP]))
     if prm[P_TRM] != 0:
         d = _distance(prm[P_TRM], prm[P_TRV], px, atr)
         if d == d:
             st[S_TRD] = d
             st[S_EXT] = px
             st[S_TRSTOP] = _trail_price(st, prm, px)
+    _set_liq(st, prm)
+
+
+@njit(cache=_CACHE)
+def _set_exits(st, prm, side, px, atr):
+    """SL, TP y break-even calculados desde el precio (promedio) de entrada."""
+    d = _distance(prm[P_SLM], prm[P_SLV], px, atr)
+    st[S_SL] = px - side * d if d == d else np.nan
+    d = _distance(prm[P_TPM], prm[P_TPV], px, atr)
+    st[S_TP] = px + side * d if d == d else np.nan
+    if st[S_BEON] != 0:
+        return
+    st[S_BETRIG] = np.nan
+    if prm[P_BEM] != 0:
+        d = _distance(prm[P_BEM], prm[P_BEV], px, atr)
+        if d == d and d > 0:
+            st[S_BETRIG] = px + side * d
+            st[S_BEPX] = px * (1.0 + side * (2.0 * prm[P_TAKER] + prm[P_SLIP]))
+
+
+@njit(cache=_CACHE)
+def _set_liq(st, prm):
+    side = st[S_SIDE]
+    q = st[S_QTY]
+    px = st[S_ENTRY]
+    margin = st[S_MARGIN]
     mmr = prm[P_MMR]
     if side > 0:
         lp = (q * px - margin) / (q * (1.0 - mmr))
         st[S_LIQ] = lp if lp > 0 else 0.0
     else:
         st[S_LIQ] = (margin + q * px) / (q * (1.0 + mmr))
+
+
+@njit(cache=_CACHE)
+def _add(st, prm, raw_price, atr):
+    """Recompra: suma a la posición abierta; el precio de entrada pasa a ser el promedio."""
+    side = st[S_SIDE]
+    px = raw_price * (1.0 + side * prm[P_SLIP])
+    lev = prm[P_LEV]
+    margin = st[S_BASEM] * prm[P_DCAS] * prm[P_DCAM] ** st[S_NADD]
+    q = margin * lev / px
+    step = prm[P_QSTEP]
+    if step > 0:
+        q = np.floor(q / step + 1e-9) * step
+    margin = q * px / lev
+    free = equity(st, raw_price) - st[S_MARGIN]
+    if q <= 0 or q * px < prm[P_MINNOT] or margin > free * (1.0 + 1e-9):
+        st[S_SKIP] += 1
+        return
+    fee = q * px * prm[P_TAKER]
+    st[S_CASH] -= fee
+    st[S_FEES] += fee
+    st[S_TFEES] += fee
+    q0 = st[S_QTY]
+    avg = (q0 * st[S_ENTRY] + q * px) / (q0 + q)
+    st[S_QTY] = q0 + q
+    st[S_ENTRY] = avg
+    st[S_MARGIN] += margin
+    st[S_NADD] += 1
+    st[S_ADDS] += 1
+    st[S_LASTF] = px
+    _set_exits(st, prm, side, avg, atr)
+    _set_liq(st, prm)
 
 
 @njit(cache=_CACHE)
@@ -517,6 +588,10 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
                     _close(st, prm, px, prm[P_TAKER], t, i, reason, 0, trades)
                 if tgt != 0 and st[S_SIDE] == 0:
                     _open(st, prm, tgt, to[i], t, i, atrv[i - 1] if i > 0 else np.nan)
+        if st[S_PADD] != 0:
+            st[S_PADD] = 0
+            if in_win and st[S_SIDE] != 0:
+                _add(st, prm, to[i], atrv[i - 1] if i > 0 else np.nan)
         st[S_EQLOW] = equity(st, to[i])
         if st[S_SIDE] != 0:
             a0 = fi0[i]
@@ -571,6 +646,10 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
             if tgt != side:
                 st[S_PEND] = 1
                 st[S_PTGT] = tgt
+            elif side != 0 and st[S_NADD] < prm[P_DCAN]:
+                addbit = 16 if side > 0 else 32
+                if (s & addbit) and side * (st[S_LASTF] - tc[i]) >= st[S_LASTF] * prm[P_DCAD]:
+                    st[S_PADD] = 1
     return 0
 
 

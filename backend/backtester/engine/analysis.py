@@ -196,7 +196,7 @@ def build_package(repo: Repo, strategy: dict, result: dict, trades: np.ndarray, 
 
     # operaciones
     head = ["n", "lado", "entrada_utc", "precio_entrada", "salida_utc", "precio_salida", "motivo_salida", "cantidad_DOGE",
-            "margen_USDT", "resultado_USDT", "resultado_pct_precio", "comisiones_USDT", "funding_USDT",
+            "recompras", "precio_entrada_inicial", "margen_USDT", "resultado_USDT", "resultado_pct_precio", "comisiones_USDT", "funding_USDT",
             "max_a_favor_USDT", "max_a_favor_pct_precio", "precio_max_a_favor", "momento_max_a_favor_utc",
             "max_en_contra_USDT", "max_en_contra_pct_precio", "precio_max_en_contra", "momento_max_en_contra_utc",
             "en_contra_antes_del_max_a_favor_pct", "captura_pct_del_max", "estuvo_en_positivo", "velas",
@@ -229,7 +229,7 @@ def build_package(repo: Repo, strategy: dict, result: dict, trades: np.ndarray, 
             adv_before = side * ((pre.min() if side > 0 else pre.max()) - ep) / ep * 100
             ix = min(int(np.searchsorted(bars["time"], tr[K.T_XT], "right")) - 1, bars["time"].shape[0] - 1)
         row = [r["n"], r["side"], _t(r["entry_time"] * 1000), ep, _t(r["exit_time"] * 1000), r["exit_price"], r["reason"],
-               _r(r["qty"], 4), _r(r["margin"], 6), _r(r["pnl"], 6), _r(real_pct, 4), _r(r["fees"], 6),
+               _r(r["qty"], 4), r["adds"], r["first_entry_price"], _r(r["margin"], 6), _r(r["pnl"], 6), _r(real_pct, 4), _r(r["fees"], 6),
                _r(r["funding"], 6), _r(r["runup"], 6), _r(fav_pct, 4), _r(tr[K.T_BEST]), t_best,
                _r(r["drawdown"], 6), _r(adv_pct, 4), _r(tr[K.T_WORST]), t_worst, _r(adv_before, 4),
                _r(real_pct / fav_pct * 100, 1) if fav_pct > 0 else None,
@@ -310,6 +310,7 @@ def _readme(cfg, strategy, result, capture, warn, names) -> str:
         "  resultado.json              resumen completo (lo de la pestaña Resultado)",
         "  curva_capital.csv           capital, drawdown y comprar y mantener",
         "  operaciones.csv             lista de operaciones con máximo a favor / en contra, cuándo pasó,",
+        "                              (con recompras, precio_entrada es el promedio)",
         "                              qué parte del máximo se capturó y el valor de cada indicador en la",
         "                              entrada, en el máximo a favor y en la salida",
         "  velas_operaciones.csv       velas e indicadores desde 30 velas antes de cada entrada hasta 30",

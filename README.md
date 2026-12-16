@@ -93,6 +93,19 @@ de los indicadores en la entrada, en el máximo y en la salida, las velas de cad
 Cuando la operación va ganando la distancia indicada (%, puntos o ATR), el stop pasa al precio de entrada más las
 comisiones. La salida aparece como «break-even». También se puede optimizar.
 
+### Recompras (DCA)
+
+En el editor de la estrategia, **Recompras (DCA)**: máximo de recompras por operación, margen de la primera
+(% del margen de la entrada), multiplicador de las siguientes y distancia mínima en contra desde la última compra.
+Con la posición abierta, cuando se cumple la regla «Recompra long/short» al cierre de una vela, se suma a la
+posición en la apertura siguiente. SL, TP y break-even se recalculan desde el precio promedio, y la liquidación
+con todo el margen. Funciona igual en la cuenta demo. Todos estos valores se pueden optimizar.
+
+### Grid en el gráfico
+
+Al crear o editar un bot de grid, «Ver el grid en el gráfico» dibuja el recuadro del rango (entre las fechas del
+bot) con sus niveles, los topes, el precio de activación y la liquidación estimada sobre las velas.
+
 ### Optimizador
 
 Debajo del editor de cada estrategia guardada está el **Optimizador**:
