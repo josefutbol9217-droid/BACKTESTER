@@ -64,7 +64,8 @@ def save_strategy(config: dict, sid: str | None = None) -> dict:
 
 def delete_strategy(sid: str) -> None:
     _safe_id(sid)
-    for p in (strategies_dir() / f"{sid}.json", results_dir() / f"{sid}.json", results_dir() / f"{sid}.npz"):
+    for p in (strategies_dir() / f"{sid}.json", results_dir() / f"{sid}.json", results_dir() / f"{sid}.npz",
+              results_dir() / f"{sid}_opt.json"):
         p.unlink(missing_ok=True)
 
 
@@ -130,3 +131,16 @@ def export_csv(sid: str, folder: Path) -> Path:
                         num(r["runup"], 6), num(r["drawdown"], 6), r["bars"], r["reason"], num(r["cum_pnl"], 6),
                         r["notes"]])
     return path
+
+
+def save_optimization(sid: str, result: dict) -> None:
+    _safe_id(sid)
+    with _lock:
+        _write_json(results_dir() / f"{sid}_opt.json", {**result, "saved": time.time()})
+
+
+def load_optimization(sid: str) -> dict | None:
+    p = results_dir() / f"{_safe_id(sid)}_opt.json"
+    if not p.exists():
+        return None
+    return json.loads(p.read_text(encoding="utf-8"))

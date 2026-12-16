@@ -174,3 +174,12 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .tf-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .pane.collapsed { display: none; }
 .pane.sub.max { flex: 1; height: auto; border-top: none; }
+.opt-params td { vertical-align: middle; }
+.opt-params input[type=number] { width: 90px; }
+.opt-opts { margin-top: 10px; }
+.field.check span { display: flex; align-items: center; gap: 6px; margin-top: 22px; }
+.opt-scroll { overflow-x: auto; max-height: 520px; overflow-y: auto; }
+.opt-res th, .opt-res td { white-space: nowrap; padding: 4px 6px; font-size: 12px; }
+.opt-res th.grp { text-align: center; color: var(--text); border-bottom: 1px solid var(--border); }
+.opt-res tr.invalid td { opacity: 0.45; }
+.opt-res tr.base-row td { background: rgba(240, 185, 11, 0.08); }

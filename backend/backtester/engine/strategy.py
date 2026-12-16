@@ -514,8 +514,25 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
     return prm
 
 
-def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None, bars: dict | None = None) -> dict:
-    """Corre el backtest. `bars` permite pasar las velas ya cargadas (pruebas)."""
+def month_cache(repo: Repo, cfg: StrategyConfig, tt: np.ndarray, end_ms: int, use_1s: bool = False,
+                cancelled=None, progress=None) -> list:
+    """Datos finos de todos los meses ya cargados, para correr muchas variantes sin volver a leer el disco."""
+    out = []
+    months = _months(int(tt[0]), end_ms)
+    for mi, month in enumerate(months):
+        if cancelled and cancelled():
+            raise Cancelled()
+        if progress:
+            progress(mi / max(len(months), 1), f"Cargando {month}")
+        m0, m1 = month_bounds_ms(month)
+        md = load_month(repo, cfg.symbol, month, max(m0, int(tt[0])), min(m1, end_ms), use_1s=use_1s)
+        out.append((month, m0, m1, md))
+    return out
+
+
+def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None, bars: dict | None = None,
+                 months_data: list | None = None) -> dict:
+    """Corre el backtest. `bars` y `months_data` permiten pasar los datos ya cargados (optimizador, pruebas)."""
     t_start = time.perf_counter()
     cfg.validate()
     tf_ms = TF_MS[cfg.timeframe]
@@ -523,7 +540,7 @@ def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None,
     end_ms = min(end_ms, (int(time.time() * 1000) // DAY_MS + 1) * DAY_MS)
     if end_ms <= start_ms:
         raise ValueError("La fecha de inicio está en el futuro")
-    if progress:
+    if progress and months_data is None:
         progress(0.0, "Calculando indicadores…")
     if bars is None:
         bars = load_bars(repo, cfg, start_ms - warmup_bars(cfg) * tf_ms, end_ms)
@@ -565,19 +582,30 @@ def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None,
     days_1m: set[int] = set()
     no_mark_days: list[int] = []
     has_mark_any = False
-    months = _months(int(tt[k0]), end_ms)
     empty_i, empty_f = np.zeros(0, np.int64), np.zeros(0)
-    for mi, month in enumerate(months):
+
+    def source():
+        if months_data is not None:
+            for month, m0, m1, md in months_data:
+                yield month, m0, m1, (lambda md=md: md)
+            return
+        for month in _months(int(tt[k0]), end_ms):
+            m0, m1 = month_bounds_ms(month)
+            yield month, m0, m1, (lambda month=month, m0=m0, m1=m1: load_month(
+                repo, cfg.symbol, month, int(tt[max(k0, int(np.searchsorted(tt, m0)))]), min(m1, end_ms),
+                use_1s=cfg.use_1s) if repo is not None else None)
+
+    n_months = len(months_data) if months_data is not None else len(_months(int(tt[k0]), end_ms))
+    for mi, (month, m0, m1, get_md) in enumerate(source()):
         if cancelled and cancelled():
             raise Cancelled()
-        if progress:
-            progress(0.05 + 0.9 * mi / len(months), f"Mes {month} ({mi + 1} de {len(months)})")
-        m0, m1 = month_bounds_ms(month)
+        if progress and months_data is None:
+            progress(0.05 + 0.9 * mi / n_months, f"Mes {month} ({mi + 1} de {n_months})")
         a = max(k0, int(np.searchsorted(tt, m0)))
         b = min(k1, int(np.searchsorted(tt, m1)))
         if b <= a:
             continue
-        md = load_month(repo, cfg.symbol, month, int(tt[a]), min(m1, end_ms), use_1s=cfg.use_1s) if repo is not None else None
+        md = get_md()
         if md is not None:
             fi0[a:b] = np.searchsorted(md.t, tt[a:b])
             fi1[a:b] = np.searchsorted(md.t, tt[a:b] + tf_ms)
@@ -616,7 +644,7 @@ def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None,
             eq_close[last] = st[K.S_CASH]
             eq_side[last] = 0
     tr = trades[: int(st[K.S_NT])]
-    if progress:
+    if progress and months_data is None:
         progress(0.97, "Calculando resultados…")
     coverage = {"bars_1s": bars_1s, "bars_1m": bars_1m, "days_1s": len(days_1s), "days_1m": len(days_1m - days_1s)}
     return _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_end, coverage,

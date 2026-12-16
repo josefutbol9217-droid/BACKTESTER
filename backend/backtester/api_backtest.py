@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from .api_data import service
-from .engine import bots, strategies
+from .engine import bots, optimize, strategies
 from .engine.strategy import StrategyConfig, catalog, chart_window, run_strategy
 from .engine.grid import GridConfig, grid_estimates
 from .engine.grid import price_at
@@ -223,6 +223,72 @@ def run_strategy_route(sid: str):
         _job = BacktestJob(svc.repo, sid, cfg, runner=run_strategy, saver=strategies.save_result, kind="estrategia")
         _job.start_background()
         return _job.snapshot()
+
+
+@router.get("/strategies/{sid}/optimize/params")
+def optimize_params(sid: str):
+    s = _strategy(sid)
+    try:
+        return {"params": optimize.parameters(s["config"]), "objectives": optimize.OBJECTIVES,
+                "max_combos": optimize.MAX_COMBOS, "max_params": optimize.MAX_PARAMS}
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+class OptimizeIn(BaseModel):
+    spec: dict
+
+
+@router.post("/strategies/{sid}/optimize")
+def optimize_route(sid: str, body: OptimizeIn):
+    global _job
+    s = _strategy(sid)
+    try:
+        optimize.plan(s["config"], body.spec)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    svc = service()
+    with _job_lock:
+        if _job and _job.running:
+            raise HTTPException(409, "Ya hay un backtest en curso")
+        if svc.busy():
+            raise HTTPException(409, "Espera a que termine la descarga de datos")
+        _job = BacktestJob(svc.repo, sid, {"config": s["config"], "spec": body.spec}, runner=optimize.run_optimization,
+                           saver=strategies.save_optimization, kind="optimizacion")
+        _job.start_background()
+        return _job.snapshot()
+
+
+@router.get("/strategies/{sid}/optimize/result")
+def optimize_result(sid: str):
+    _strategy(sid)
+    return strategies.load_optimization(sid)
+
+
+class ApplyIn(BaseModel):
+    values: list
+    as_copy: bool = True
+
+
+@router.post("/strategies/{sid}/optimize/apply")
+def optimize_apply(sid: str, body: ApplyIn):
+    """Guarda la estrategia con los valores de una combinación (por defecto como copia)."""
+    s = _strategy(sid)
+    res = strategies.load_optimization(sid)
+    if not res:
+        raise HTTPException(404, "No hay una optimización guardada")
+    if len(body.values) != len(res["params"]):
+        raise HTTPException(400, "Valores incompletos")
+    cfg = s["config"]
+    for p, v in zip(res["params"], body.values):
+        cfg = optimize.apply_value(cfg, p["path"], v)
+    if body.as_copy:
+        name = (cfg.get("name") or "Estrategia")[:80]
+        cfg = {**cfg, "name": name if name.endswith("(optimizada)") else name + " (optimizada)"}
+    try:
+        return strategies.save_strategy(cfg, None if body.as_copy else sid)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 @router.get("/strategies/{sid}/result")

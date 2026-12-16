@@ -81,6 +81,20 @@ Las estrategias se guardan por nombre en `%APPDATA%\Backtester\estrategias`. Las
 
 La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
+### Optimizador
+
+Debajo del editor de cada estrategia guardada está el **Optimizador**:
+
+1. Marca los valores que quieres variar (periodos de indicadores, números de las reglas, apalancamiento,
+   stop loss, take profit…) y pon *desde*, *hasta* y *paso*. Como máximo 3000 combinaciones y 6 valores.
+2. Elige qué buscar (por defecto *ganancia ÷ drawdown*), el mínimo de operaciones y si se descartan las
+   combinaciones que se liquidan.
+3. El periodo se parte en dos (70 % / 30 % por defecto): con la primera parte se ordenan las combinaciones y
+   las 20 mejores se comprueban en la segunda, con datos que el optimizador no vio.
+4. «Usar» guarda una copia *(optimizada)* con esos valores; córrela normal para verla con velas de 1 s.
+
+El optimizador usa velas de 1 minuto dentro de cada vela para ir más rápido.
+
 ## Desarrollo
 
 Requisitos: Python 3.11 y Node.js 20.

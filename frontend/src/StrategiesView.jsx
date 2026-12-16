@@ -484,6 +484,211 @@ function Trades({ sid, total, onPick, picked }) {
 }
 
 // --- pantalla ------------------------------------------------------------------------------------------
+// --- optimizador -------------------------------------------------------------------------------------
+const nice = (x) => {
+  if (!x) return 0
+  const p = Math.pow(10, Math.floor(Math.log10(Math.abs(x))) - 1)
+  return Math.round(x / p) * p
+}
+function defaultRange(p) {
+  const v = Number(p.value) || 0
+  if (p.kind === 'int') {
+    const step = Math.max(1, Math.round(v / 4))
+    return { from: Math.max(p.min, v - 2 * step), to: Math.min(p.max, v + 2 * step), step }
+  }
+  if (p.path === 'risk:leverage') return { from: 1, to: Math.max(5, v), step: Math.max(1, Math.round(Math.max(5, v) / 5)) }
+  if (!v) return { from: 0, to: 10, step: 5 }
+  const step = Math.abs(nice(v / 4)) || 1
+  return { from: Math.max(p.min, nice(v - 2 * step)), to: Math.min(p.max, nice(v + 2 * step)), step }
+}
+function countValues(r, kind) {
+  const a = Number(r.from), b = Number(r.to), s = Number(r.step)
+  if (!(s > 0) || !(b >= a) || !isFinite(a) || !isFinite(b)) return 0
+  const n = Math.floor((b - a) / s + 1e-9) + 1
+  if (kind !== 'int') return n
+  const set = new Set()
+  for (let k = 0; k < Math.min(n, 5000); k++) set.add(Math.round(a + k * s))
+  return set.size
+}
+const fmtVal = (v) => (typeof v === 'number' ? num(v, 6) : String(v))
+
+function Optimizer({ sid, cfg, dirty, job, running, onJob, onOpen, version }) {
+  const [info, setInfo] = useState(null)
+  const [pick, setPick] = useState({})
+  const [objective, setObjective] = useState('ret_dd')
+  const [minTrades, setMinTrades] = useState(10)
+  const [noLiq, setNoLiq] = useState(true)
+  const [split, setSplit] = useState(70)
+  const [res, setRes] = useState(null)
+  const [err, setErr] = useState(null)
+  const [show, setShow] = useState(30)
+  const [openForm, setOpenForm] = useState(false)
+
+  useEffect(() => {
+    setErr(null)
+    getJSON(`/api/strategies/${sid}/optimize/params`).then(setInfo).catch((e) => setErr(e.message))
+  }, [sid, version])
+  useEffect(() => { setInfo(null); setPick({}); setOpenForm(false) }, [sid])
+  useEffect(() => { setRes(null); setShow(30); getJSON(`/api/strategies/${sid}/optimize/result`).then(setRes).catch(() => {}) }, [sid, version])
+
+  if (!info) return <section className="card"><h3>Optimizador</h3><p className="muted small">Cargando…{err && <span className="warn"> {err}</span>}</p></section>
+  const chosen = info.params.filter((p) => pick[p.path])
+  const counts = chosen.map((p) => countValues(pick[p.path], p.kind))
+  const total = counts.length ? counts.reduce((a, b) => a * b, 1) : 0
+  const days = Math.max(1, (new Date(cfg.end) - new Date(cfg.start)) / 86400000 + 1)
+  const perCombo = 0.15 + days * 0.0003 * (cfg.timeframe === '1m' ? 1 : 0.6)
+  const estimate = total * perCombo
+  const tooMany = total > info.max_combos || chosen.length > info.max_params
+  const toggle = (p) => setPick((s) => { const n = { ...s }; if (n[p.path]) delete n[p.path]; else n[p.path] = defaultRange(p); return n })
+  const setR = (path, k, v) => setPick((s) => ({ ...s, [path]: { ...s[path], [k]: v } }))
+
+  const start = async () => {
+    setErr(null)
+    const spec = {
+      params: chosen.map((p) => ({ path: p.path, ...pick[p.path] })),
+      objective, min_trades: minTrades, exclude_liquidated: noLiq, split_pct: split,
+    }
+    try { onJob(await sendJSON(`/api/strategies/${sid}/optimize`, 'POST', { spec })); setOpenForm(false) } catch (e) { setErr(e.message) }
+  }
+  const apply = async (row) => {
+    setErr(null)
+    try {
+      const s = await sendJSON(`/api/strategies/${sid}/optimize/apply`, 'POST', { values: row.values, as_copy: true })
+      onOpen(s.id)
+    } catch (e) { setErr(e.message) }
+  }
+  const optRunning = running && job?.kind === 'optimizacion' && job?.bot_id === sid
+
+  return (
+    <section className="card">
+      <div className="row space wrap">
+        <h3>Optimizador <small className="muted">· prueba todas las combinaciones</small></h3>
+        <button className="btn small" onClick={() => setOpenForm(!openForm)}>{openForm ? 'Ocultar' : (res ? 'Nueva optimización' : 'Configurar')}</button>
+      </div>
+      {openForm && (
+        <>
+          <p className="muted small">Marca los valores que quieres variar y pon desde / hasta / paso. Se corre la estrategia con cada combinación
+            usando velas de 1 minuto dentro de la vela (más rápido que 1 s). El periodo se parte en dos: con la primera parte se buscan
+            las mejores combinaciones y con la segunda (datos que el optimizador no vio) se comprueba si siguen funcionando.</p>
+          {dirty && <p className="warn small">Tienes cambios sin guardar: el optimizador usa la versión guardada.</p>}
+          <table className="tbl opt-params">
+            <thead><tr><th></th><th>Valor</th><th>Actual</th><th>Desde</th><th>Hasta</th><th>Paso</th><th>Valores</th></tr></thead>
+            <tbody>
+              {info.params.map((p) => {
+                const r = pick[p.path]
+                return (
+                  <tr key={p.path} className={r ? 'picked' : ''}>
+                    <td><input type="checkbox" checked={!!r} onChange={() => toggle(p)} /></td>
+                    <td>{p.label}</td>
+                    <td>{fmtVal(p.value)}</td>
+                    {r ? (
+                      <>
+                        {['from', 'to', 'step'].map((k) => (
+                          <td key={k}><NumInput value={r[k]} step={p.kind === 'int' ? 1 : 'any'} onChange={(v) => setR(p.path, k, v)} /></td>
+                        ))}
+                        <td>{num(countValues(r, p.kind), 0)}</td>
+                      </>
+                    ) : <td colSpan={4} className="muted small">—</td>}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          <div className="form-grid opt-opts">
+            <Field label="Qué buscar">
+              <select value={objective} onChange={(e) => setObjective(e.target.value)}>
+                {Object.entries(info.objectives).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </Field>
+            <Field label="Mínimo de operaciones" hint="Descarta combinaciones con muy pocas operaciones (pura suerte).">
+              <NumInput value={minTrades} step={1} onChange={setMinTrades} />
+            </Field>
+            <Field label="Parte para buscar (%)" hint="El resto es la comprobación con datos no vistos. 0 = sin comprobación.">
+              <NumInput value={split} step={5} onChange={setSplit} />
+            </Field>
+            <label className="field check"><span><input type="checkbox" checked={noLiq} onChange={(e) => setNoLiq(e.target.checked)} /> Descartar las que se liquidan alguna vez</span></label>
+          </div>
+          <div className="row gap actions-row wrap">
+            <button className="btn primary" disabled={running || !total || tooMany} onClick={start}>⚙ Optimizar</button>
+            <span className={tooMany ? 'warn' : 'muted'}>
+              {chosen.length === 0 ? 'Marca al menos un valor.'
+                : `${num(total, 0)} combinaciones${tooMany ? ` (máximo ${info.max_combos}, hasta ${info.max_params} valores)` : ` · tiempo aproximado ${fmtDur(estimate)}`}`}
+            </span>
+            {err && <span className="warn">{err}</span>}
+          </div>
+        </>
+      )}
+      {!openForm && err && <p className="warn">{err}</p>}
+      {res && !optRunning && <OptResults res={res} show={show} setShow={setShow} apply={apply} />}
+      {!res && !openForm && <p className="muted small">Todavía no has optimizado esta estrategia. Pulsa «Configurar».</p>}
+    </section>
+  )
+}
+
+function OptResults({ res, show, setShow, apply }) {
+  const rows = res.rows.slice(0, show)
+  const best = res.rows.find((r) => r.valid)
+  return (
+    <>
+      <p className="small">
+        <b>{num(res.combos, 0)}</b> combinaciones probadas en {fmtDur(res.elapsed_s)} · <b>{num(res.valid, 0)}</b> válidas ·
+        ordenadas por «{res.objective_label}» · búsqueda {res.train.start} → {res.train.end}
+        {res.test && <> · comprobación {res.test.start} → {res.test.end}</>}
+      </p>
+      {!best && <p className="warn small">Ninguna combinación cumplió las condiciones (mínimo {res.min_trades} operaciones{res.exclude_liquidated ? ', sin liquidaciones' : ''}).</p>}
+      <div className="opt-scroll">
+        <table className="tbl opt-res">
+          <thead>
+            <tr>
+              <th rowSpan={2}>#</th>
+              {res.params.map((p) => <th key={p.path} rowSpan={2}>{p.label}</th>)}
+              <th colSpan={6} className="grp">Búsqueda</th>
+              {res.test && <th colSpan={4} className="grp">Comprobación (no vista)</th>}
+              <th rowSpan={2}></th>
+            </tr>
+            <tr>
+              <th>Ganancia</th><th>Drawdown</th><th>Oper.</th><th>Aciertos</th><th>Peor caída</th><th>Apal. seguro</th>
+              {res.test && <><th>Ganancia</th><th>Drawdown</th><th>Oper.</th><th>Aciertos</th></>}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="base-row">
+              <td>actual</td>
+              {res.base_values.map((v, i) => <td key={i}>{fmtVal(v)}</td>)}
+              <td colSpan={6 + (res.test ? 4 : 0) + 1} className="muted small">valores con los que está guardada la estrategia</td>
+            </tr>
+            {rows.map((r, i) => (
+              <tr key={i} className={r.valid ? '' : 'invalid'}>
+                <td>{i + 1}</td>
+                {r.values.map((v, k) => <td key={k}><b>{fmtVal(v)}</b></td>)}
+                <td className={signCls(r.train.pnl_pct)}>{pct(r.train.pnl_pct, 1)}</td>
+                <td className="neg">{num(r.train.max_dd_pct, 1)} %</td>
+                <td>{num(r.train.trades, 0)}</td>
+                <td>{r.train.win_rate == null ? '—' : `${num(r.train.win_rate, 0)} %`}</td>
+                <td>{r.train.worst_adverse_pct == null ? '—' : `${num(r.train.worst_adverse_pct, 1)} %`}</td>
+                <td>{r.train.safe_leverage == null ? '—' : `×${r.train.safe_leverage}`}{r.train.liquidations > 0 && <span className="neg" title="se liquidó"> ⚠{r.train.liquidations}</span>}</td>
+                {res.test && (r.test ? (
+                  <>
+                    <td className={signCls(r.test.pnl_pct)}>{pct(r.test.pnl_pct, 1)}</td>
+                    <td className="neg">{num(r.test.max_dd_pct, 1)} %</td>
+                    <td>{num(r.test.trades, 0)}</td>
+                    <td>{r.test.win_rate == null ? '—' : `${num(r.test.win_rate, 0)} %`}</td>
+                  </>
+                ) : <td colSpan={4} className="muted small">{r.valid ? '—' : 'no válida'}</td>)}
+                <td className="actions"><button className="btn small" onClick={() => apply(r)} title="Guarda una copia de la estrategia con estos valores">Usar</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {res.rows.length > show && <button className="btn small" onClick={() => setShow(show + 50)}>Ver más ({res.rows.length - show} restantes)</button>}
+      <p className="muted small">«Usar» guarda una copia «(optimizada)» con esos valores, sin tocar la original. Después pulsa «Correr estrategia»
+        en la copia para verla completa con velas de 1 s. Desconfía de las que ganan mucho en la búsqueda pero pierden en la comprobación:
+        eso es sobreajuste. Mira también «Peor caída» y «Apal. seguro» antes de subir el apalancamiento.</p>
+    </>
+  )
+}
+
 export default function StrategiesView() {
   const [cat, setCat] = useState(null)
   const [list, setList] = useState(null)
@@ -495,6 +700,7 @@ export default function StrategiesView() {
   const [focus, setFocus] = useState(null)
   const [err, setErr] = useState(null)
   const [check, setCheck] = useState(null)
+  const [optVer, setOptVer] = useState(0)
   const chartRef = useRef(null)
   const timer = useRef(null)
 
@@ -535,7 +741,10 @@ export default function StrategiesView() {
       if (j.state !== 'corriendo') {
         clearInterval(iv)
         loadList()
-        if (j.bot_id === sel && j.state === 'terminado') { setFocus(null); setResult(await getJSON(`/api/strategies/${sel}/result`)) }
+        if (j.bot_id === sel && j.state === 'terminado') {
+          if (j.kind === 'optimizacion') setOptVer((v) => v + 1)
+          else { setFocus(null); setResult(await getJSON(`/api/strategies/${sel}/result`)) }
+        }
       }
     }, 300)
     return () => clearInterval(iv)
@@ -601,12 +810,16 @@ export default function StrategiesView() {
         {job && (job.state === 'corriendo' || (job.bot_id === sel && job.state !== 'terminado')) && (
           <section className="card">
             <div className="row space">
-              <h3>Backtest <span className={`badge ${job.state}`}>{job.state}</span></h3>
+              <h3>{job.kind === 'optimizacion' ? 'Optimización' : 'Backtest'} <span className={`badge ${job.state}`}>{job.state}</span></h3>
               {running && <button className="btn danger small" onClick={async () => setJob(await sendJSON('/api/backtest/cancel'))}>✕ Cancelar</button>}
             </div>
             {running && <div className="bar"><div style={{ width: `${job.progress * 100}%` }} /></div>}
             <p className={job.state === 'error' ? 'warn' : 'muted'}>{job.message} · {fmtDur(job.elapsed_s)}</p>
           </section>
+        )}
+        {sel && sel !== 'nueva' && cfg && (
+          <Optimizer sid={sel} cfg={saved ?? cfg} dirty={dirty} job={job} running={running} onJob={setJob}
+            onOpen={(id) => { loadList(); open(id) }} version={`${optVer}:${JSON.stringify(saved)?.length}`} />
         )}
         {result && sel !== 'nueva' && (
           <>
