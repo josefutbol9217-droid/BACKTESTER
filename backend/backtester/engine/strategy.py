@@ -708,6 +708,18 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
     shorts = tr[tr[:, K.T_SIDE] < 0] if tr.shape[0] else tr
     bh_pct = (last_close / first_open - 1) * 100
     in_market = float((es != 0).mean() * 100) if es.shape[0] else 0.0
+    # la peor caída en contra dentro de una operación (desde la entrada hasta el peor precio que tocó)
+    worst_adv = worst_idx = None
+    if tr.shape[0]:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            adv = tr[:, K.T_SIDE] * (tr[:, K.T_EP] - tr[:, K.T_WORST]) / tr[:, K.T_EP] * 100
+        adv = np.where(np.isfinite(adv), adv, 0.0)
+        worst_idx = int(np.argmax(adv))
+        worst_adv = max(0.0, float(adv[worst_idx]))
+    safe_lev = None
+    if worst_adv is not None:
+        # margen aislado: se liquida cuando la caída en contra ≈ 1/apalancamiento − margen de mantenimiento
+        safe_lev = max(1, int(1 / (worst_adv / 100 + cfg.mmr_pct / 100 + cfg.fee_taker_pct / 100 * 2)))
     reasons = {}
     for code, name in REASONS.items():
         cnt = int((tr[:, K.T_REASON] == code).sum()) if tr.shape[0] else 0
@@ -731,6 +743,10 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
         "max_dd": max_dd,
         "max_dd_pct": max_dd_pct,
         "max_runup": runup,
+        "worst_adverse_pct": worst_adv,
+        "worst_adverse_trade": None if worst_idx is None else worst_idx + 1,
+        "worst_adverse_time": None if worst_idx is None else int(tr[worst_idx, K.T_ET] // 1000),
+        "safe_leverage": safe_lev,
         "sharpe": sharpe,
         "sortino": sortino,
         "time_in_market_pct": in_market,

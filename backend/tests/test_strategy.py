@@ -334,3 +334,28 @@ def test_wma_vwma_and_rsi_smoothing_match_pine():
     th = np.arange(3, dtype=np.int64) * 3_600_000
     a = align_htf(t5, 300_000, th, 3_600_000, np.array([1.0, 2.0, 3.0]))
     assert np.isnan(a[:11]).all() and a[11] == 1.0 and a[22] == 1.0 and a[23] == 2.0 and a[35] == 3.0
+
+
+def test_worst_adverse_move_and_safe_leverage(tmp_path):
+    """La peor caída en contra (desde la entrada) y el apalancamiento máximo que la habría aguantado."""
+    from backtester.engine.strategy import _build_result  # noqa: F401  (se prueba a través de run_strategy)
+
+    repo = Repo(tmp_path)
+    n = 200
+    c = np.full(n, 0.10)
+    c[50:] = 0.12  # entrada (cierre > 0.11) en la apertura de la vela 51 a 0.12
+    lo = np.minimum(np.r_[c[0], c[:-1]], c)
+    lo[80] = 0.09  # mecha: 25 % en contra
+    c[120:] = 0.105  # salida (cierre < 0.11)
+    b = bars_from(c, lo=lo)
+    put(repo, "klines_1m", b)
+    cfg = StrategyConfig.from_dict({"timeframe": "1m", "start": "2024-01-01", "end": "2024-01-01", "indicators": [],
+                                    "direction": "long", "capital": 100, "size_mode": "pct", "size_value": 100,
+                                    "use_1s": False, "funding": False,
+                                    "rules": {"long_entry": price_rule("mayor", 0.11), "long_exit": price_rule("menor", 0.11),
+                                              "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}})
+    res = run_strategy(repo, cfg, lambda *a: None, lambda: False)
+    s = res["summary"]
+    assert s["worst_adverse_trade"] == 1
+    assert s["worst_adverse_pct"] == pytest.approx(25.0, rel=0.01)
+    assert s["safe_leverage"] == 3  # 1 / (0.25 + 0.0065 + 0.001) ≈ 3.9 → ×3

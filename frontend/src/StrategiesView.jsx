@@ -277,6 +277,10 @@ function Summary({ r }) {
         <Stat label="Porcentaje de aciertos" value={a.win_rate == null ? '—' : `${num(a.win_rate, 1)} %`} />
         <Stat label="Factor de beneficio" value={a.profit_factor == null ? (a.gross_profit > 0 ? '∞' : '—') : num(a.profit_factor, 3)} sub="ganancias brutas ÷ pérdidas brutas" />
         <Stat label="Drawdown máximo" value={`${num(s.max_dd_pct, 2)} %`} cls="neg" sub={`${usd(s.max_dd)} USDT (dentro de la vela)`} />
+        {s.worst_adverse_pct != null && (
+          <Stat label="Peor caída en contra de una operación" value={`${num(s.worst_adverse_pct, 2)} %`} cls="neg"
+            sub={`operación #${s.worst_adverse_trade} · aguanta sin liquidarse hasta ×${s.safe_leverage} de apalancamiento`} />
+        )}
         <Stat label="Operación promedio" value={`${usd(a.avg_trade)} USDT`} cls={signCls(a.avg_trade)} />
         <Stat label="Ganancia prom. / pérdida prom." value={`${usd(a.avg_win)} / ${usd(a.avg_loss)}`} sub={a.win_loss_ratio == null ? null : `relación ${num(a.win_loss_ratio, 2)}`} />
         <Stat label="Mayor ganancia / mayor pérdida" value={`${usd(a.largest_win)} / ${usd(a.largest_loss)}`} />
