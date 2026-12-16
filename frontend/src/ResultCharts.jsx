@@ -113,3 +113,104 @@ export function EquityCharts({ result }) {
     </div>
   )
 }
+
+// Vista previa del grid mientras se arma el bot: el «box» (rango de precios × fechas) con sus niveles,
+// los topes, el precio de activación y la liquidación estimada sobre las velas del periodo.
+const dayStart = (iso) => Math.floor(Date.parse(`${iso}T00:00:00Z`) / 1000)
+const MAX_LINES = 80
+
+export function GridBoxChart({ cfg, levels, liq, startPrice }) {
+  const box = useRef(null)
+  const [candles, setCandles] = useState(null)
+  const [tf, setTf] = useState(null)
+  const s0 = dayStart(cfg.start)
+  const s1 = dayStart(cfg.end) + 86400
+  const span = Math.max(s1 - s0, 3600)
+  const now = Math.floor(Date.now() / 1000)
+
+  useEffect(() => {
+    if (!isFinite(s0) || !isFinite(s1)) return
+    const from = s0 - Math.round(span * 0.25)
+    const to = Math.min(s1 + Math.round(span * 0.05), now)
+    const [t, sec] = pickTf(Math.max(to - from, 3600))
+    setTf(t)
+    const limit = Math.min(20000, Math.ceil((to - from) / sec) + 3)
+    const timer = setTimeout(() => {
+      getJSON(`/api/candles?tf=${t}&end=${to}&limit=${limit}`).then(setCandles).catch(() => setCandles({ available: false }))
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [cfg.start, cfg.end])
+
+  const key = JSON.stringify([levels?.length, levels?.[0], levels?.[levels.length - 1], cfg.stop_low, cfg.stop_high, cfg.trigger_price,
+    liq?.down?.price, liq?.up?.price, startPrice])
+  useEffect(() => {
+    if (!candles?.available || !levels?.length) return
+    const chart = createChart(box.current, { ...THEME, autoSize: true, timeScale: { ...THEME.timeScale, rightOffset: 12 } })
+    const fmt = { type: 'price', precision: 5, minMove: 0.00001 }
+    const series = chart.addCandlestickSeries({
+      upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645', priceFormat: fmt,
+    })
+    const T = candles.time
+    series.setData(T.map((t, i) => ({ time: t, open: candles.open[i], high: candles.high[i], low: candles.low[i], close: candles.close[i] })))
+    const lo = levels[0]
+    const hi = levels[levels.length - 1]
+    // velas que caen dentro del periodo del bot
+    const inside = T.filter((t) => t >= s0 && t < s1)
+    const tA = inside[0]
+    const tB = inside[inside.length - 1]
+    const plain = { priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, priceFormat: fmt }
+    if (inside.length >= 2) {
+      // relleno del box: una serie base entre el nivel inferior y el superior, solo dentro de las fechas
+      const fill = chart.addBaselineSeries({ ...plain, baseValue: { type: 'price', price: lo }, lineWidth: 1,
+        topLineColor: '#2962ff', topFillColor1: 'rgba(41,98,255,0.10)', topFillColor2: 'rgba(41,98,255,0.10)',
+        bottomLineColor: 'rgba(0,0,0,0)', bottomFillColor1: 'rgba(0,0,0,0)', bottomFillColor2: 'rgba(0,0,0,0)' })
+      fill.setData(inside.map((t) => ({ time: t, value: hi })))
+      const every = Math.max(1, Math.ceil(levels.length / MAX_LINES))
+      levels.forEach((p, i) => {
+        const edge = i === 0 || i === levels.length - 1
+        if (!edge && i % every) return
+        const ln = chart.addLineSeries({ ...plain, color: edge ? '#2962ff' : 'rgba(41,98,255,0.45)', lineWidth: edge ? 2 : 1,
+          lineStyle: edge ? LineStyle.Solid : LineStyle.Dotted })
+        ln.setData([{ time: tA, value: p }, { time: tB, value: p }])
+      })
+      // bordes verticales del box
+      series.setMarkers([
+        { time: tA, position: 'belowBar', color: '#f0b90b', shape: 'arrowUp', text: `inicio ${cfg.start}` },
+        ...(s1 <= now ? [{ time: tB, position: 'aboveBar', color: '#f0b90b', shape: 'arrowDown', text: `fin ${cfg.end}` }] : []),
+      ])
+    } else {
+      levels.forEach((p, i) => {
+        const edge = i === 0 || i === levels.length - 1
+        const every = Math.max(1, Math.ceil(levels.length / MAX_LINES))
+        if (!edge && i % every) return
+        series.createPriceLine({ price: p, color: edge ? '#2962ff' : 'rgba(41,98,255,0.35)', lineWidth: 1,
+          lineStyle: edge ? LineStyle.Solid : LineStyle.Dotted, axisLabelVisible: edge, title: '' })
+      })
+    }
+    series.createPriceLine({ price: lo, color: '#2962ff', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'inferior' })
+    series.createPriceLine({ price: hi, color: '#2962ff', lineWidth: 1, lineStyle: LineStyle.Dashed, title: 'superior' })
+    if (cfg.stop_low) series.createPriceLine({ price: cfg.stop_low, color: '#f23645', lineWidth: 1, title: 'tope inf.' })
+    if (cfg.stop_high) series.createPriceLine({ price: cfg.stop_high, color: '#f23645', lineWidth: 1, title: 'tope sup.' })
+    if (cfg.trigger_price) series.createPriceLine({ price: cfg.trigger_price, color: '#f0b90b', lineWidth: 1, title: 'activación' })
+    else if (startPrice) series.createPriceLine({ price: startPrice, color: '#f0b90b', lineWidth: 1, lineStyle: LineStyle.Dotted, title: 'precio al inicio' })
+    if (liq?.down?.price) series.createPriceLine({ price: liq.down.price, color: '#f23645', lineWidth: 2, lineStyle: LineStyle.Dashed, title: 'liquidación (peor caso)' })
+    if (liq?.up?.price) series.createPriceLine({ price: liq.up.price, color: '#f23645', lineWidth: 2, lineStyle: LineStyle.Dashed, title: 'liquidación (peor caso)' })
+    chart.timeScale().fitContent()
+    return () => chart.remove()
+  }, [candles, key])
+
+  if (!levels?.length) return null
+  const drawn = Math.min(levels.length, MAX_LINES)
+  return (
+    <div>
+      <p className="muted small">
+        Así queda el grid sobre el precio (velas de {tf ?? '…'}): el recuadro azul es el rango del bot entre sus fechas,
+        con {levels.length - 1} grids{levels.length > MAX_LINES ? ` (se dibujan ${drawn} niveles de ${levels.length} para no saturar)` : ''}.
+        {s1 > now && ' El bot termina en el futuro: el recuadro llega hasta hoy.'}
+      </p>
+      {candles && !candles.available
+        ? <p className="warn small">No hay velas descargadas para esas fechas: descárgalas en «Datos» para ver el grid sobre el precio.</p>
+        : <div ref={box} className="chart-box" />}
+    </div>
+  )
+}

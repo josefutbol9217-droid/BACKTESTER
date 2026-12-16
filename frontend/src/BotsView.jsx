@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON, sendJSON } from './api.js'
 import { fmtDur, todayIso } from './format.js'
-import { EquityCharts, PriceWithGrid } from './ResultCharts.jsx'
+import { EquityCharts, GridBoxChart, PriceWithGrid } from './ResultCharts.jsx'
 
 const usd = (v, d = 2) => (v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }))
 const num = (v, d = 5) => (v == null ? '—' : v.toLocaleString('es-ES', { maximumFractionDigits: d }))
@@ -344,6 +344,12 @@ export default function BotsView() {
               </div>
             </div>
             <Editor cfg={cfg} set={setCfg} estimate={estimate} />
+            {estimate && !estimate.error && (
+              <details className="advanced grid-preview" open>
+                <summary>Ver el grid en el gráfico</summary>
+                <GridBoxChart cfg={cfg} levels={estimate.levels} liq={estimate.liquidation} startPrice={estimate.start_price} />
+              </details>
+            )}
             <div className="row gap actions-row">
               <button className="btn" disabled={!dirty && sel !== 'nuevo'} onClick={save}>Guardar</button>
               <button className="btn primary" disabled={running} onClick={saveAndRun}>▶ Guardar y probar</button>
