@@ -41,7 +41,8 @@ OBJECTIVES = {
     "sharpe": "Ratio de Sharpe",
 }
 RISK_PARAMS = {"leverage": ("Apalancamiento", 1, 125, "float"), "sl_value": ("Stop loss", 0, 1e9, "float"),
-               "tp_value": ("Take profit", 0, 1e9, "float"), "trail_value": ("Trailing", 0, 1e9, "float")}
+               "tp_value": ("Take profit", 0, 1e9, "float"), "trail_value": ("Trailing", 0, 1e9, "float"),
+               "be_value": ("Break-even (ganancia que lo activa)", 0, 1e9, "float")}
 
 
 # --- qué se puede optimizar ---------------------------------------------------------------------

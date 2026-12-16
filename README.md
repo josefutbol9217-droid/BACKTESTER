@@ -81,6 +81,18 @@ Las estrategias se guardan por nombre en `%APPDATA%\Backtester\estrategias`. Las
 
 La validación del resampling y la medición de las velas de 1 s están en [`docs/VALIDACION_DATOS.md`](docs/VALIDACION_DATOS.md).
 
+### Exportar análisis completo
+
+En la lista de operaciones, **⇩ Exportar análisis completo** guarda en *Descargas* un `.zip` con la estrategia,
+el resultado, la curva de capital, cada operación con su máximo a favor / en contra (precio, % y momento), el valor
+de los indicadores en la entrada, en el máximo y en la salida, las velas de cada operación con sus indicadores, la
+última optimización y una simulación aproximada de salidas alternativas (take profit fijo, break-even y trailing).
+
+### Stop a break-even
+
+Cuando la operación va ganando la distancia indicada (%, puntos o ATR), el stop pasa al precio de entrada más las
+comisiones. La salida aparece como «break-even». También se puede optimizar.
+
 ### Optimizador
 
 Debajo del editor de cada estrategia guardada está el **Optimizador**:

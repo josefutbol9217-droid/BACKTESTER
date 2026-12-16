@@ -157,7 +157,7 @@ function Editor({ cfg, set, cat }) {
     set({ ...cfg, indicators: inds.filter((_, j) => j !== i), rules })
   }
   const setGroup = (g) => (v) => set({ ...cfg, rules: { ...cfg.rules, [g]: v } })
-  const usesAtr = [cfg.sl_mode, cfg.tp_mode, cfg.trail_mode].includes('atr')
+  const usesAtr = [cfg.sl_mode, cfg.tp_mode, cfg.trail_mode, cfg.be_mode].includes('atr')
   return (
     <div className="editor">
       <div className="form-grid">
@@ -210,6 +210,8 @@ function Editor({ cfg, set, cat }) {
         <DistField label="Stop loss" mode={cfg.sl_mode} value={cfg.sl_value} onMode={f('sl_mode')} onValue={f('sl_value')} hint="Orden stop a mercado (taker)." />
         <DistField label="Take profit" mode={cfg.tp_mode} value={cfg.tp_value} onMode={f('tp_mode')} onValue={f('tp_value')} />
         <DistField label="Trailing stop" mode={cfg.trail_mode} value={cfg.trail_value} onMode={f('trail_mode')} onValue={f('trail_value')} hint="Sigue al mejor precio desde la entrada a esta distancia." />
+        <DistField label="Stop a break-even" mode={cfg.be_mode ?? 'no'} value={cfg.be_value ?? 1} onMode={f('be_mode')} onValue={f('be_value')}
+          hint="Cuando la operación va ganando esta distancia, el stop pasa al precio de entrada + comisiones: ya no puede terminar en pérdida." />
         {usesAtr && <Field label="Periodo del ATR" hint="ATR de la vela de la señal."><NumInput value={cfg.atr_length} step="1" onChange={f('atr_length')} /></Field>}
       </div>
 
@@ -433,9 +435,9 @@ function Trades({ sid, total, onPick, picked }) {
     getJSON(`/api/strategies/${sid}/trades?offset=${page * PER}&limit=${PER}${side ? `&side=${side}` : ''}${flagged ? '&flagged=true' : ''}`).then(setData)
   }, [sid, page, side, flagged, total])
   const pages = data ? Math.max(1, Math.ceil(data.total / PER)) : 1
-  const doExport = async () => {
-    setExp(null)
-    try { setExp({ ok: (await sendJSON(`/api/strategies/${sid}/export`)).path }) } catch (e) { setExp({ err: e.message }) }
+  const doExport = async (what = 'export') => {
+    setExp({ busy: true })
+    try { setExp({ ok: (await sendJSON(`/api/strategies/${sid}/${what}`)).path }) } catch (e) { setExp({ err: e.message }) }
   }
   return (
     <section className="card">
@@ -446,11 +448,15 @@ function Trades({ sid, total, onPick, picked }) {
             <option value="">Long y short</option><option value="long">Solo long</option><option value="short">Solo short</option>
           </select>
           <label className="small"><input type="checkbox" checked={flagged} onChange={(e) => { setFlagged(e.target.checked); setPage(0) }} /> solo marcadas ⚠</label>
-          <button className="btn small" onClick={doExport}>⇩ Exportar CSV</button>
+          <button className="btn small" onClick={() => doExport()}>⇩ Exportar CSV</button>
+          <button className="btn small primary" disabled={exp?.busy} onClick={() => doExport('export-analysis')}
+            title="Un .zip con la estrategia, el resultado, la curva de capital, las operaciones con su máximo a favor y en contra, las velas con los indicadores de cada operación y la optimización">
+            ⇩ Exportar análisis completo</button>
         </div>
       </div>
       {exp?.ok && <p className="ok small">Guardado en: {exp.ok} <button className="link" onClick={() => sendJSON(`/api/bots/${sid}/open-export-folder`)}>abrir carpeta</button></p>}
       {exp?.err && <p className="warn small">{exp.err}</p>}
+      {exp?.busy && <p className="muted small">Preparando el archivo…</p>}
       <table className="tbl small clickable">
         <thead><tr><th>#</th><th>Lado</th><th>Entrada (UTC)</th><th>Precio</th><th>Salida (UTC)</th><th>Precio</th><th>DOGE</th><th>Resultado</th><th>% margen</th><th>Máx. a favor / en contra</th><th>Velas</th><th>Motivo</th><th>Acumulado</th></tr></thead>
         <tbody>

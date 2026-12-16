@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from .api_data import service
-from .engine import bots, optimize, strategies
+from .engine import analysis, bots, optimize, strategies
 from .engine.strategy import StrategyConfig, catalog, chart_window, run_strategy
 from .engine.grid import GridConfig, grid_estimates
 from .engine.grid import price_at
@@ -314,6 +314,16 @@ def strategy_export(sid: str):
     _strategy(sid)
     try:
         path = strategies.export_csv(sid, downloads_dir())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return {"path": str(path)}
+
+
+@router.post("/strategies/{sid}/export-analysis")
+def strategy_export_analysis(sid: str):
+    _strategy(sid)
+    try:
+        path = analysis.export_package(service().repo, sid, downloads_dir())
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from None
     return {"path": str(path)}

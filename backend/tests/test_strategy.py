@@ -232,6 +232,25 @@ def test_trailing_stop_follows_price():
     assert math.isclose(t["runup"], t["qty"] * (0.12 - 0.11))
 
 
+def test_break_even_stop_after_reaching_profit():
+    """Al ganar 5 % el stop pasa a la entrada + comisiones; si el precio vuelve, sale en break-even."""
+    c = np.concatenate([np.full(10, 0.1), [0.11], np.linspace(0.11, 0.1166, 6), np.linspace(0.1166, 0.09, 20)])
+    bars = bars_from(c)
+    r = run_strategy(None, simple_cfg(be_mode="pct", be_value=5, fee_taker_pct=0.05), bars=bars)
+    t = list(trade_rows(r["_trades"]))[0]
+    assert t["reason"] == "break-even"
+    assert math.isclose(t["exit_price"], t["entry_price"] * 1.001, rel_tol=1e-9)
+    assert abs(t["pnl"]) < 0.01 * t["qty"] * t["entry_price"] / 100
+    # sin llegar al 5 % no se activa: termina con la salida normal (fin de la prueba, en pérdida)
+    c2 = np.concatenate([np.full(10, 0.1), [0.11], np.linspace(0.11, 0.114, 6), np.linspace(0.114, 0.09, 20)])
+    t2 = list(trade_rows(run_strategy(None, simple_cfg(be_mode="pct", be_value=5), bars=bars_from(c2))["_trades"]))[0]
+    assert t2["reason"] != "break-even" and t2["pnl"] < 0
+    # con un SL más ajustado que el break-even, se queda el SL
+    t3 = list(trade_rows(run_strategy(None, simple_cfg(be_mode="pct", be_value=1, trail_mode="pct", trail_value=1),
+                                      bars=bars)["_trades"]))[0]
+    assert t3["reason"] == "trailing stop"
+
+
 def test_liquidation_isolated_with_mark(tmp_path):
     repo = Repo(tmp_path / "d")
     c = np.concatenate([np.full(10, 0.1), [0.11], np.full(5, 0.11), np.linspace(0.11, 0.09, 40)])

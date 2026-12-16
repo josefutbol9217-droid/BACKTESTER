@@ -54,7 +54,10 @@ S_AMBIG = 28    # salidas resueltas con la regla conservadora
 S_NOMARK = 29   # minutos en posición sin precio de marca
 S_EQLOW = 30
 S_LIQS = 31
-S_SIZE = 32
+S_BETRIG = 32   # precio que activa el stop a break-even (nan = sin activar o ya activado)
+S_BEON = 33     # el stop fijo ya está en break-even
+S_BEPX = 34     # precio del stop a break-even
+S_SIZE = 35
 
 # --- parámetros -------------------------------------------------------------------------------
 P_MAKER = 0
@@ -80,7 +83,9 @@ P_END = 19
 P_MINNOT = 20
 P_FUND = 21
 P_TFMS = 22
-P_SIZE = 23
+P_BEM = 23      # stop a break-even: 0 no, 1 %, 2 puntos, 3 ATR (distancia a favor que lo activa)
+P_BEV = 24
+P_SIZE = 25
 
 # --- operaciones ------------------------------------------------------------------------------
 T_SIDE = 0
@@ -108,6 +113,7 @@ R_TRAIL = 3
 R_LIQ = 4
 R_END = 5
 R_REVERSE = 6
+R_BE = 7
 
 FLAG_AMBIG = 1      # SL y TP en la misma vela sin datos de 1 s: se asumió el SL primero
 FLAG_PATH = 2       # salida por trailing que depende del recorrido supuesto dentro de una vela de 1 m
@@ -121,6 +127,7 @@ def new_state(capital: float) -> np.ndarray:
     st[S_TP] = np.nan
     st[S_TRSTOP] = np.nan
     st[S_LASTC] = np.nan
+    st[S_BETRIG] = np.nan
     return st
 
 
@@ -145,13 +152,14 @@ def _stop(st):
     sl = st[S_SL]
     tr = st[S_TRSTOP]
     side = st[S_SIDE]
+    rs = R_BE if st[S_BEON] != 0 else R_SL
     if tr != tr:
-        return sl, R_SL
+        return sl, rs
     if sl != sl:
         return tr, R_TRAIL
     if side > 0:
-        return (tr, R_TRAIL) if tr > sl else (sl, R_SL)
-    return (tr, R_TRAIL) if tr < sl else (sl, R_SL)
+        return (tr, R_TRAIL) if tr > sl else (sl, rs)
+    return (tr, R_TRAIL) if tr < sl else (sl, rs)
 
 
 @njit(cache=_CACHE)
@@ -195,6 +203,8 @@ def _close(st, prm, px, fee_rate, t, i, reason, flags, trades):
     st[S_TP] = np.nan
     st[S_TRSTOP] = np.nan
     st[S_FLAGS] = 0
+    st[S_BETRIG] = np.nan
+    st[S_BEON] = 0
 
 
 @njit(cache=_CACHE)
@@ -231,6 +241,8 @@ def _liquidate(st, prm, t, i, flags, trades):
     st[S_TP] = np.nan
     st[S_TRSTOP] = np.nan
     st[S_FLAGS] = 0
+    st[S_BETRIG] = np.nan
+    st[S_BEON] = 0
 
 
 @njit(cache=_CACHE)
@@ -284,6 +296,13 @@ def _open(st, prm, side, raw_price, t, i, atr):
     st[S_TP] = px + side * d if d == d else np.nan
     st[S_TRSTOP] = np.nan
     st[S_TRD] = 0.0
+    st[S_BEON] = 0
+    st[S_BETRIG] = np.nan
+    if prm[P_BEM] != 0:
+        d = _distance(prm[P_BEM], prm[P_BEV], px, atr)
+        if d == d and d > 0:
+            st[S_BETRIG] = px + side * d
+            st[S_BEPX] = px * (1.0 + side * (2.0 * prm[P_TAKER] + prm[P_SLIP]))
     if prm[P_TRM] != 0:
         d = _distance(prm[P_TRM], prm[P_TRV], px, atr)
         if d == d:
@@ -332,6 +351,15 @@ def _touch(st, p):
     e = equity(st, p)
     if e < st[S_EQLOW]:
         st[S_EQLOW] = e
+    trig = st[S_BETRIG]
+    if trig == trig and side * (p - trig) >= 0:
+        # stop a break-even: entrada + comisiones de ida y vuelta (y el deslizamiento de la salida)
+        be = st[S_BEPX]
+        sl = st[S_SL]
+        if sl != sl or side * (be - sl) > 0:
+            st[S_SL] = be
+            st[S_BEON] = 1
+        st[S_BETRIG] = np.nan
 
 
 @njit(cache=_CACHE)

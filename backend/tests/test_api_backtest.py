@@ -115,6 +115,24 @@ def test_strategy_crud_run_result_chart_export(client, tmp_path):
     out = client.post(f"/api/strategies/{sid}/export").json()["path"]
     text = open(out, encoding="utf-8-sig").read().splitlines()
     assert text[0].startswith("n;lado;entrada_utc") and len(text) == res["n_trades"] + 1
+    zpath = client.post(f"/api/strategies/{sid}/export-analysis").json()["path"]
+    import csv as _csv
+    import io as _io
+    import json as _json
+    import zipfile as _zip
+    with _zip.ZipFile(zpath) as z:
+        names = set(z.namelist())
+        assert {"LEEME.txt", "estrategia.json", "resultado.json", "curva_capital.csv", "operaciones.csv",
+                "velas_operaciones.csv", "salidas_alternativas.json", "captura.json"} <= names
+        ops = list(_csv.DictReader(_io.StringIO(z.read("operaciones.csv").decode())))
+        assert len(ops) == res["n_trades"]
+        assert "i1_ema_valor_entrada" in ops[0] and ops[0]["momento_max_a_favor_utc"]
+        assert float(ops[0]["max_a_favor_pct_precio"]) >= float(ops[0]["max_en_contra_pct_precio"])
+        velas = list(_csv.DictReader(_io.StringIO(z.read("velas_operaciones.csv").decode())))
+        assert {v["fase"] for v in velas} == {"antes", "dentro", "despues"}
+        alt = _json.loads(z.read("salidas_alternativas.json"))
+        assert abs(alt["real"]["pnl_total"] - sum(float(o["resultado_USDT"]) for o in ops)) < 1e-3
+        assert set(alt["take_profit_fijo_pct"]) and alt["trailing_desde_la_entrada_pct"]["1"]["operaciones_cambiadas"] >= 0
     assert client.delete(f"/api/strategies/{sid}").json()["ok"]
     assert client.get(f"/api/strategies/{sid}").status_code == 404
 

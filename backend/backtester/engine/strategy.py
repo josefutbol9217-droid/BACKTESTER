@@ -88,7 +88,8 @@ SIZE_MODES = {"pct": 0, "usdt": 1, "doge": 2}
 DIST_MODES = {"no": 0, "pct": 1, "puntos": 2, "atr": 3}
 FILL_MODES = ("cruce", "toque")
 REASONS = {K.R_SIGNAL: "señal de salida", K.R_SL: "stop loss", K.R_TP: "take profit", K.R_TRAIL: "trailing stop",
-           K.R_LIQ: "liquidación", K.R_END: "fin de la prueba", K.R_REVERSE: "señal contraria"}
+           K.R_LIQ: "liquidación", K.R_END: "fin de la prueba", K.R_REVERSE: "señal contraria",
+           K.R_BE: "break-even"}
 
 
 def catalog() -> dict:
@@ -139,6 +140,8 @@ class StrategyConfig:
     tp_value: float = 4.0
     trail_mode: str = "no"
     trail_value: float = 2.0
+    be_mode: str = "no"         # stop a break-even: cuando la ganancia llega a esta distancia, el SL pasa a la entrada
+    be_value: float = 1.0
     atr_length: int = 14
     tp_limit: bool = True  # TP como orden límite (maker, sin deslizamiento)
     tp_fill: str = "cruce"  # el TP límite se llena si el precio lo pasa por 1 tick («cruce») o con tocarlo
@@ -201,7 +204,7 @@ class StrategyConfig:
         num("size_value", 0)
         if self.size_value <= 0 or (self.size_mode == "pct" and self.size_value > 100):
             raise ValueError("El tamaño de la posición debe ser mayor que 0 (y como mucho 100 %)")
-        for m in ("sl", "tp", "trail"):
+        for m in ("sl", "tp", "trail", "be"):
             if getattr(self, f"{m}_mode") not in DIST_MODES:
                 raise ValueError(f"Modo inválido en «{m}»")
             num(f"{m}_value", 0)
@@ -497,7 +500,8 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
     prm[K.P_SMODE] = SIZE_MODES[cfg.size_mode]
     prm[K.P_SVAL] = cfg.size_value / 100 if cfg.size_mode == "pct" else cfg.size_value
     prm[K.P_QSTEP] = cfg.qty_step
-    for m, pm, pv in (("sl", K.P_SLM, K.P_SLV), ("tp", K.P_TPM, K.P_TPV), ("trail", K.P_TRM, K.P_TRV)):
+    for m, pm, pv in (("sl", K.P_SLM, K.P_SLV), ("tp", K.P_TPM, K.P_TPV), ("trail", K.P_TRM, K.P_TRV),
+                      ("be", K.P_BEM, K.P_BEV)):
         mode = DIST_MODES[getattr(cfg, f"{m}_mode")]
         prm[pm] = mode
         v = getattr(cfg, f"{m}_value")
@@ -554,7 +558,7 @@ def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None,
     warm_have = k0
     inds = compute_indicators(cfg, bars)
     sig = build_signals(cfg, bars, inds)
-    need_atr = "atr" in (cfg.sl_mode, cfg.tp_mode, cfg.trail_mode)
+    need_atr = "atr" in (cfg.sl_mode, cfg.tp_mode, cfg.trail_mode, cfg.be_mode)
     atrv = ta.atr(bars, cfg.atr_length) if need_atr else np.full(tt.shape[0], np.nan)
 
     prm = _params(cfg, start_ms, end_ms)

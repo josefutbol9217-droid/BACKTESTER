@@ -489,9 +489,11 @@ class LiveRunner:
         d_sl = distance(cfg.sl_mode, cfg.sl_value, px, a)
         d_tp = distance(cfg.tp_mode, cfg.tp_value, px, a)
         d_tr = distance(cfg.trail_mode, cfg.trail_value, px, a)
+        d_be = distance(cfg.be_mode, cfg.be_value, px, a)
         self.pos = {"side": side, "qty": qty, "entry": px, "opened": self.clock() * 1000,
                     "sl": px - side * d_sl if d_sl else None, "tp": px + side * d_tp if d_tp else None,
-                    "trail_d": d_tr, "ext": px, "trail": (px - side * d_tr) if d_tr else None}
+                    "trail_d": d_tr, "ext": px, "trail": (px - side * d_tr) if d_tr else None,
+                    "be_trig": px + side * d_be if d_be else None, "be_on": False}
 
     def _check_stops(self, price: float):
         p = self.pos
@@ -505,9 +507,16 @@ class LiveRunner:
                     p["trail"] = price * (1 - side * self.cfg.trail_value / 100)
                 else:
                     p["trail"] = price - side * p["trail_d"]
+        if p.get("be_trig") is not None and (price - p["be_trig"]) * side >= 0:
+            be = p["entry"] * (1 + side * (2 * self.cfg.fee_taker_pct / 100 + self.cfg.slippage_pct / 100))
+            if p["sl"] is None or (be - p["sl"]) * side > 0:
+                p["sl"] = be
+                p["be_on"] = True
+                self.event(f"Stop movido a break-even ({be:.5f}).", "info")
+            p["be_trig"] = None
         hit = None
         if p["sl"] is not None and (price - p["sl"]) * side <= 0:
-            hit = "stop loss"
+            hit = "break-even" if p.get("be_on") else "stop loss"
         elif p["trail"] is not None and (price - p["trail"]) * side <= 0:
             hit = "trailing stop"
         elif p["tp"] is not None and (price - p["tp"]) * side >= 0:
