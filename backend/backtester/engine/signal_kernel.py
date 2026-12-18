@@ -98,7 +98,11 @@ P_DCAN = 25     # recompras: máximo por operación (0 = sin recompras)
 P_DCAS = 26     # margen de la primera recompra, como fracción del margen de la entrada
 P_DCAM = 27     # multiplicador del margen de cada recompra siguiente
 P_DCAD = 28     # distancia mínima en contra desde la última compra (fracción del precio)
-P_SIZE = 29
+P_DCAMODE = 29  # 0: recompras por multiplicador (P_DCAS/P_DCAM/P_DCAD); 1: tabla de recompras
+DCA_STEPS = 20  # recompras como máximo en la tabla
+P_STEPM = 30    # margen (USDT) de cada recompra de la tabla: P_STEPM .. P_STEPM+19
+P_STEPD = 50    # distancia (fracción) desde la entrada inicial de cada recompra: P_STEPD .. P_STEPD+19
+P_SIZE = 70
 
 # --- operaciones ------------------------------------------------------------------------------
 T_SIDE = 0
@@ -366,7 +370,10 @@ def _add(st, prm, raw_price, atr):
     side = st[S_SIDE]
     px = raw_price * (1.0 + side * prm[P_SLIP])
     lev = prm[P_LEV]
-    margin = st[S_BASEM] * prm[P_DCAS] * prm[P_DCAM] ** st[S_NADD]
+    if prm[P_DCAMODE] == 1:
+        margin = prm[P_STEPM + int(st[S_NADD])]
+    else:
+        margin = st[S_BASEM] * prm[P_DCAS] * prm[P_DCAM] ** st[S_NADD]
     q = margin * lev / px
     step = prm[P_QSTEP]
     if step > 0:
@@ -663,7 +670,12 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
                 st[S_PTGT] = tgt
             elif side != 0 and st[S_NADD] < prm[P_DCAN] and st[S_NOROOM] == 0:
                 addbit = 16 if side > 0 else 32
-                if (s & addbit) and side * (st[S_LASTF] - tc[i]) >= st[S_LASTF] * prm[P_DCAD]:
+                if prm[P_DCAMODE] == 1:
+                    # tabla: la recompra n se activa con el precio a su distancia de la ENTRADA INICIAL
+                    far = side * (st[S_EP0] - tc[i]) >= st[S_EP0] * prm[P_STEPD + int(st[S_NADD])]
+                else:
+                    far = side * (st[S_LASTF] - tc[i]) >= st[S_LASTF] * prm[P_DCAD]
+                if (s & addbit) and far:
                     st[S_PADD] = 1
     return 0
 

@@ -304,6 +304,27 @@ def test_rebuy_needs_free_margin_and_moves_stop_loss():
     assert t["adds"] == 1 and t["reason"] != "stop loss"
 
 
+def test_rebuy_table_usdt_and_distance_from_first_entry():
+    """Tabla de recompras: margen fijo en USDT por fila y distancia desde la entrada inicial; sin regla de
+    recompra, se recompra solo por distancia."""
+    c = np.concatenate([np.full(10, 0.11), [0.12], [0.118, 0.115, 0.113, 0.11, 0.106, 0.103, 0.10], np.full(5, 0.10),
+                        [0.115] * 5])
+    rules = {"long_entry": price_rule("mayor", 0.119), "long_exit": price_rule("cruza_arriba", 0.112),
+             "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}
+    steps = [{"margin": 20, "dist_pct": 4}, {"margin": 40, "dist_pct": 10}, {"margin": 80, "dist_pct": 30}]
+    cfg = simple_cfg(rules=rules, size_mode="usdt", size_value=10, dca_steps=steps)
+    t = list(trade_rows(run_strategy(None, cfg, bars=bars_from(c))["_trades"]))[0]
+    # entrada a 0.12 (apertura tras el cierre 0.12 > 0.119)
+    # recompra 1 (−4 % = 0.1152): cierre 0.115 → compra en la apertura siguiente a 0.115
+    # recompra 2 (−10 % = 0.108): cierre 0.106 → compra a 0.106 · la 3 (−30 %) nunca llega
+    qs = [math.floor(10 / 0.12), math.floor(20 / 0.115), math.floor(40 / 0.106)]
+    assert t["adds"] == 2 and t["qty"] == sum(qs)
+    assert t["entry_price"] == pytest.approx((qs[0] * 0.12 + qs[1] * 0.115 + qs[2] * 0.106) / sum(qs))
+    assert t["first_entry_price"] == pytest.approx(0.12)
+    with pytest.raises(ValueError, match="mayor que la de la recompra anterior"):
+        simple_cfg(rules=rules, dca_steps=[{"margin": 10, "dist_pct": 5}, {"margin": 10, "dist_pct": 3}])
+
+
 def test_liquidation_isolated_with_mark(tmp_path):
     repo = Repo(tmp_path / "d")
     c = np.concatenate([np.full(10, 0.1), [0.11], np.full(5, 0.11), np.linspace(0.11, 0.09, 40)])

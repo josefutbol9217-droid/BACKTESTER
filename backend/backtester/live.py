@@ -457,10 +457,16 @@ class LiveRunner:
         atr = ta.atr(b, self.cfg.atr_length)[-1] if n else np.nan
         if tgt == side:
             p = self.pos
-            if (side != 0 and p.get("n_add", 0) < self.cfg.dca_max and not p.get("no_room")
+            steps = self.cfg.dca_steps
+            n_max = len(steps) if steps else self.cfg.dca_max
+            if (side != 0 and p.get("n_add", 0) < n_max and not p.get("no_room")
                     and s & (16 if side > 0 else 32)):
                 close = float(b["close"][-1])
-                if side * (p["last_fill"] - close) >= p["last_fill"] * self.cfg.dca_min_dist_pct / 100:
+                if steps:
+                    far = side * (p["first_entry"] - close) >= p["first_entry"] * steps[p["n_add"]]["dist_pct"] / 100
+                else:
+                    far = side * (p["last_fill"] - close) >= p["last_fill"] * self.cfg.dca_min_dist_pct / 100
+                if far:
                     self.add_to_position(float(atr))
             return
         if side != 0:
@@ -494,7 +500,10 @@ class LiveRunner:
         p = self.pos
         side = p["side"]
         price = self.c.last_price(self.symbol)
-        margin = p["base_margin"] * self.cfg.dca_size_pct / 100 * self.cfg.dca_mult ** p["n_add"]
+        if self.cfg.dca_steps:
+            margin = self.cfg.dca_steps[p["n_add"]]["margin"]
+        else:
+            margin = p["base_margin"] * self.cfg.dca_size_pct / 100 * self.cfg.dca_mult ** p["n_add"]
         step = self.rules["step"]
         bal = self.c.balance_usdt()
         room = bal["available"] / (1 + self.leverage * self.cfg.fee_taker_pct / 100) * 0.98

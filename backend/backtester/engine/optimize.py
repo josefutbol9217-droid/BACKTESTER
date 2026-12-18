@@ -72,11 +72,17 @@ def parameters(config: dict) -> list[dict]:
                                 "min": -1e12, "max": 1e12})
     for key, (label, lo, hi, kind) in RISK_PARAMS.items():
         if key.startswith("dca_"):
-            show = cfg.dca_max > 0 and bool(cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"])
+            show = (not cfg.dca_steps and cfg.dca_max > 0
+                    and bool(cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"]))
         else:
             show = key == "leverage" or getattr(cfg, key.replace("_value", "_mode")) != "no"
         if show:
             out.append({"path": f"risk:{key}", "label": label, "value": getattr(cfg, key), "kind": kind, "min": lo, "max": hi})
+    for k, st in enumerate(cfg.dca_steps):
+        out.append({"path": f"dca:{k}:margin", "label": f"Recompra {k + 1} · margen (USDT)", "value": st["margin"],
+                    "kind": "float", "min": 0.0001, "max": 1e9})
+        out.append({"path": f"dca:{k}:dist_pct", "label": f"Recompra {k + 1} · distancia desde la entrada (%)",
+                    "value": st["dist_pct"], "kind": "float", "min": 0.0001, "max": 99.9})
     return out
 
 
@@ -107,6 +113,10 @@ def apply_value(config: dict, path: str, value) -> dict:
     if kind == "cond":
         g, i, side = rest
         d["rules"][g]["conds"][int(i)][side]["value"] = value
+        return d
+    if kind == "dca":
+        k, key = rest
+        d["dca_steps"][int(k)][key] = value
         return d
     if kind == "risk" and rest[0] in RISK_PARAMS:
         d[rest[0]] = value

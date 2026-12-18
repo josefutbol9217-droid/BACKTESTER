@@ -147,20 +147,122 @@ function DistField({ label, mode, value, onMode, onValue, hint }) {
   )
 }
 
-// Cuánto margen usa la estrategia si se hacen todas las recompras (con el capital inicial).
-function DcaPlan({ cfg }) {
-  const n = Number(cfg.dca_max) || 0
-  const first = cfg.size_mode === 'pct' ? cfg.capital * cfg.size_value / 100 : cfg.size_mode === 'usdt' ? cfg.size_value : null
-  if (first == null || !(n > 0)) return null
-  const steps = [first]
-  for (let k = 0; k < n; k++) steps.push(first * (cfg.dca_size_pct ?? 100) / 100 * (cfg.dca_mult ?? 1) ** k)
-  const total = steps.reduce((a, b) => a + b, 0)
-  const over = total > cfg.capital
+// --- recompras: tabla ------------------------------------------------------------------------------
+function entryMargin(cfg) {
+  if (cfg.size_mode === 'usdt') return Number(cfg.size_value) || 0
+  if (cfg.size_mode === 'pct') return (Number(cfg.capital) || 0) * (Number(cfg.size_value) || 0) / 100
+  return null // cantidad fija de DOGE: depende del precio
+}
+
+// Precio promedio y liquidación (margen aislado, sin comisiones) después de cada compra, con el precio de
+// entrada = 100 %: así se ve a qué % de la entrada queda cada cosa.
+function dcaPlan(cfg, side) {
+  const lev = Number(cfg.leverage) || 1
+  const mmr = (Number(cfg.mmr_pct) || 0) / 100
+  const m0 = entryMargin(cfg)
+  if (m0 == null) return null
+  const rows = []
+  let M = 0, Q = 0
+  const buys = [{ margin: m0, dist_pct: 0 }, ...(cfg.dca_steps ?? [])]
+  buys.forEach((b, k) => {
+    const price = 1 - side * (Number(b.dist_pct) || 0) / 100
+    const m = Number(b.margin) || 0
+    M += m
+    Q += m * lev / price
+    const avg = M * lev / Q
+    const liq = side > 0 ? (Q * avg - M) / (Q * (1 - mmr)) : (M + Q * avg) / (Q * (1 + mmr))
+    rows.push({ k, price, margin: m, total: M, avg, liq: side > 0 ? Math.max(liq, 0) : liq })
+  })
+  rows.forEach((r, k) => {
+    const next = rows[k + 1]
+    r.liqBeforeNext = next && (side > 0 ? r.liq >= next.price : r.liq <= next.price)
+  })
+  return rows
+}
+
+const pctOf = (x) => `${x >= 1 ? '+' : ''}${num((x - 1) * 100, 2)} %`
+
+function DcaEditor({ cfg, set }) {
+  const steps = cfg.dca_steps ?? []
+  const legacy = !steps.length && (cfg.dca_max ?? 0) > 0
+  const setSteps = (v) => set({ ...cfg, dca_steps: v, dca_max: 0 })
+  const setStep = (k, key, v) => setSteps(steps.map((st, j) => (j === k ? { ...st, [key]: v } : st)))
+  const m0 = entryMargin(cfg)
+  const add = () => {
+    const last = steps[steps.length - 1]
+    setSteps([...steps, last
+      ? { margin: Math.round(last.margin * 2 * 100) / 100, dist_pct: Math.min(95, Math.round((last.dist_pct + 5) * 100) / 100) }
+      : { margin: m0 ?? 10, dist_pct: 5 }])
+  }
+  const fromLegacy = () => {
+    const base = m0 ?? 10
+    const out = []
+    for (let k = 0; k < cfg.dca_max; k++) {
+      out.push({ margin: Math.round(base * (cfg.dca_size_pct ?? 100) / 100 * (cfg.dca_mult ?? 1) ** k * 100) / 100,
+        dist_pct: Math.round((1 - (1 - (cfg.dca_min_dist_pct || 1) / 100) ** (k + 1)) * 10000) / 100 })
+    }
+    setSteps(out)
+  }
+  const side = cfg.direction === 'short' ? -1 : 1
+  const plan = dcaPlan(cfg, side)
+  const total = plan ? plan[plan.length - 1].total : null
   return (
-    <p className={`small ${over ? 'warn' : 'muted'}`}>
-      Margen por compra: {steps.map((m) => usd(m)).join(' → ')} USDT · total con todas las recompras <b>{usd(total)} USDT</b>
-      {' '}({num(total / cfg.capital * 100, 1)} % del capital){over ? ' — no alcanza el capital: las últimas recompras se omitirán.' : ''}
-    </p>
+    <div className="dca">
+      <p className="muted small">Cada fila es una recompra: cuántos <b>USDT de margen</b> pone y a qué <b>% por debajo del precio de la
+        primera entrada</b> se activa{cfg.direction === 'short' ? ' (en short: por encima)' : ''}. Van en orden: la 2 solo después de la 1.
+        Con cada recompra, el SL, el TP y el break-even pasan a calcularse desde el <b>precio promedio</b>.</p>
+      {legacy && (
+        <p className="warn small">Esta estrategia usa el modo anterior de recompras (multiplicador y distancia desde la última compra).
+          <button className="btn small" onClick={fromLegacy}>Pasar a la tabla</button></p>
+      )}
+      {(steps.length > 0 || !legacy) && (
+        <table className="tbl dca-tbl">
+          <thead>
+            <tr><th>Compra</th><th>Margen (USDT)</th><th>Se activa a</th><th>Margen total</th>
+              <th>Precio promedio</th><th>Liquidación (×{num(Number(cfg.leverage) || 1, 2)})</th><th></th></tr>
+          </thead>
+          <tbody>
+            <tr className="muted">
+              <td>Entrada</td>
+              <td>{m0 == null ? 'cantidad fija' : usd(m0)}</td>
+              <td>0 % (precio de entrada)</td>
+              <td>{plan ? usd(plan[0].total) : '—'}</td>
+              <td>{plan ? pctOf(plan[0].avg) : '—'}</td>
+              <td className={plan?.[0].liqBeforeNext ? 'neg' : ''}>{plan ? (plan[0].liq > 0 ? pctOf(plan[0].liq) : 'no se liquida') : '—'}</td>
+              <td></td>
+            </tr>
+            {steps.map((st, k) => {
+              const r = plan?.[k + 1]
+              return (
+                <tr key={k}>
+                  <td>Recompra {k + 1}</td>
+                  <td><NumInput value={st.margin} onChange={(v) => setStep(k, 'margin', v)} /></td>
+                  <td><span className="row gap">{side > 0 ? '−' : '+'}<NumInput value={st.dist_pct} onChange={(v) => setStep(k, 'dist_pct', v)} />%</span></td>
+                  <td>{r ? usd(r.total) : '—'}</td>
+                  <td>{r ? pctOf(r.avg) : '—'}</td>
+                  <td className={r?.liqBeforeNext ? 'neg' : ''}>{r ? (r.liq > 0 ? pctOf(r.liq) : 'no se liquida') : '—'}</td>
+                  <td><button className="btn small danger" title="Quitar esta recompra" onClick={() => setSteps(steps.filter((_, j) => j !== k))}>✕</button></td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      )}
+      {!legacy && <button className="btn small" disabled={steps.length >= 20} onClick={add}>＋ Recompra</button>}
+      {plan && steps.length > 0 && (
+        <div className="small dca-notes">
+          {plan.some((r) => r.liqBeforeNext) && (
+            <p className="warn">⚠ En rojo: con ese apalancamiento la posición <b>se liquida antes de llegar a la recompra siguiente</b>.
+              Baja el apalancamiento, acerca la recompra o ponle más margen a las anteriores.</p>
+          )}
+          {total > cfg.capital && <p className="warn">⚠ Con todas las recompras usarías {usd(total)} USDT de margen y el capital es {usd(cfg.capital)}:
+            las últimas se harán con lo que quede libre.</p>}
+          <p className="muted">Promedio y liquidación en % respecto al precio de la primera entrada, suponiendo que cada recompra se llena
+            justo a su distancia (sin comisiones). Por ejemplo, con entrada a 0,10000: la recompra 1 se activaría a
+            {' '}{num(0.1 * (1 - side * steps[0].dist_pct / 100), 5)}.</p>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -215,28 +317,11 @@ function Editor({ cfg, set, cat }) {
       </div>
 
       <h4>Recompras (DCA)</h4>
-      <p className="muted small">Con la posición abierta, cada vez que se cumple la regla de recompra se suma a la posición en la apertura
-        siguiente. El SL, el TP y el break-even pasan a calcularse desde el <b>precio promedio</b>, y el precio de liquidación se recalcula
-        con todo el margen. Deja capital libre: con el tamaño al 100 % no queda margen para recomprar.</p>
-      <div className="form-grid">
-        <Field label="Recompras como máximo por operación" hint="0 = sin recompras.">
-          <NumInput value={cfg.dca_max ?? 0} step="1" onChange={f('dca_max')} />
-        </Field>
-        {(cfg.dca_max ?? 0) > 0 && <>
-          <Field label="Margen de la primera recompra (% de la entrada)" hint="100 = el mismo margen que la entrada.">
-            <NumInput value={cfg.dca_size_pct ?? 100} onChange={f('dca_size_pct')} />
-          </Field>
-          <Field label="Multiplicador de cada recompra" hint="1 = todas iguales · 2 = cada una el doble de la anterior.">
-            <NumInput value={cfg.dca_mult ?? 1} onChange={f('dca_mult')} />
-          </Field>
-          <Field label="Distancia mínima en contra (%)" hint="El precio debe estar al menos este % peor que la última compra.">
-            <NumInput value={cfg.dca_min_dist_pct ?? 0} onChange={f('dca_min_dist_pct')} />
-          </Field>
-        </>}
-      </div>
-      {(cfg.dca_max ?? 0) > 0 && (
+      <DcaEditor cfg={cfg} set={set} />
+      {(cfg.dca_steps?.length > 0 || (cfg.dca_max ?? 0) > 0) && (
         <>
-          <DcaPlan cfg={cfg} />
+          <p className="muted small">Regla extra para recomprar (opcional). Si la dejas vacía, la recompra se hace solo al llegar a su
+            distancia. Si pones condiciones (por ejemplo «RSI es menor que 15»), además de la distancia se tiene que cumplir la regla.</p>
           <div className="rules-grid">
             {ADD_GROUPS.map((g) => (
               <RuleGroup key={g} name={g} grp={cfg.rules[g] ?? EMPTY_GROUP} set={setGroup(g)} cat={cat} indicators={inds}

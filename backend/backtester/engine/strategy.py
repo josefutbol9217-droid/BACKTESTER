@@ -148,6 +148,9 @@ class StrategyConfig:
     dca_size_pct: float = 100.0   # margen de la primera recompra, en % del margen de la entrada
     dca_mult: float = 1.0         # cada recompra siguiente multiplica el margen por esto
     dca_min_dist_pct: float = 0.0  # el precio debe estar al menos este % en contra de la última compra
+    # tabla de recompras (reemplaza a lo de arriba cuando tiene filas): cada fila es una recompra con su
+    # margen en USDT y su distancia en % desde el precio de la ENTRADA INICIAL
+    dca_steps: list = field(default_factory=list)
     atr_length: int = 14
     tp_limit: bool = True  # TP como orden límite (maker, sin deslizamiento)
     tp_fill: str = "cruce"  # el TP límite se llena si el precio lo pasa por 1 tick («cruce») o con tocarlo
@@ -225,6 +228,27 @@ class StrategyConfig:
         num("dca_size_pct", 0.0001, 100000)
         num("dca_mult", 0.01, 100)
         num("dca_min_dist_pct", 0, 99)
+        steps = []
+        if not isinstance(self.dca_steps, list):
+            raise ValueError("La tabla de recompras es inválida")
+        if len(self.dca_steps) > K.DCA_STEPS:
+            raise ValueError(f"Como mucho {K.DCA_STEPS} recompras en la tabla")
+        prev = 0.0
+        for k, st_ in enumerate(self.dca_steps):
+            try:
+                m = float(st_.get("margin"))
+                d = float(st_.get("dist_pct"))
+            except (AttributeError, TypeError, ValueError):
+                raise ValueError(f"Recompra {k + 1}: pon el margen en USDT y la distancia en %") from None
+            if not (math.isfinite(m) and m > 0):
+                raise ValueError(f"Recompra {k + 1}: el margen debe ser mayor que 0 USDT")
+            if not (math.isfinite(d) and 0 < d < 100):
+                raise ValueError(f"Recompra {k + 1}: la distancia debe estar entre 0 y 100 %")
+            if d <= prev:
+                raise ValueError(f"Recompra {k + 1}: la distancia debe ser mayor que la de la recompra anterior ({prev:g} %)")
+            prev = d
+            steps.append({"margin": m, "dist_pct": d})
+        self.dca_steps = steps
         if self.sl_mode == "pct" and self.sl_value >= 100:
             raise ValueError("El stop loss en % debe ser menor que 100")
         if self.trail_mode == "pct" and self.trail_value >= 100:
@@ -491,6 +515,9 @@ def build_signals(cfg: StrategyConfig, bars: dict, inds: dict | None = None) -> 
     sig = np.zeros(n, dtype=np.int8)
     for bit, g in ((1, "long_entry"), (2, "long_exit"), (4, "short_entry"), (8, "short_exit"), (16, "long_add"),
                    (32, "short_add")):
+        if bit >= 16 and cfg.dca_steps and not cfg.rules[g]["conds"]:
+            sig |= np.int8(bit)  # tabla de recompras sin regla: recompra solo por distancia
+            continue
         sig |= np.where(eval_group(cfg.rules[g], bars, inds, n), bit, 0).astype(np.int8)
     return sig
 
@@ -522,10 +549,17 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
         prm[pm] = mode
         v = getattr(cfg, f"{m}_value")
         prm[pv] = v / 100 if mode == 1 else v
-    prm[K.P_DCAN] = cfg.dca_max
-    prm[K.P_DCAS] = cfg.dca_size_pct / 100
-    prm[K.P_DCAM] = cfg.dca_mult
-    prm[K.P_DCAD] = cfg.dca_min_dist_pct / 100
+    if cfg.dca_steps:
+        prm[K.P_DCAMODE] = 1
+        prm[K.P_DCAN] = len(cfg.dca_steps)
+        for k, st_ in enumerate(cfg.dca_steps):
+            prm[K.P_STEPM + k] = st_["margin"]
+            prm[K.P_STEPD + k] = st_["dist_pct"] / 100
+    else:
+        prm[K.P_DCAN] = cfg.dca_max
+        prm[K.P_DCAS] = cfg.dca_size_pct / 100
+        prm[K.P_DCAM] = cfg.dca_mult
+        prm[K.P_DCAD] = cfg.dca_min_dist_pct / 100
     prm[K.P_TPMAKER] = 1.0 if cfg.tp_limit else 0.0
     prm[K.P_CROSS] = cfg.tick if (cfg.tp_limit and cfg.tp_fill == "cruce") else 0.0
     prm[K.P_ALONG] = 1.0 if cfg.direction in ("ambos", "long") else 0.0
@@ -825,7 +859,7 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
     }
 
     warnings = []
-    if cfg.dca_max > 0 and not (cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"]):
+    if cfg.dca_max > 0 and not cfg.dca_steps and not (cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"]):
         warnings.append("Activaste recompras pero no pusiste ninguna regla de recompra: no se hizo ninguna.")
     if warm_have < 50:
         warnings.append("Hay pocas velas antes de la fecha de inicio: los indicadores de las primeras velas pueden "

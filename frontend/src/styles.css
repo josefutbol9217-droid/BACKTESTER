@@ -183,3 +183,7 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .opt-res th.grp { text-align: center; color: var(--text); border-bottom: 1px solid var(--border); }
 .opt-res tr.invalid td { opacity: 0.45; }
 .opt-res tr.base-row td { background: rgba(240, 185, 11, 0.08); }
+.dca-tbl td { vertical-align: middle; }
+.dca-tbl input[type=number] { width: 90px; }
+.dca-tbl td.neg { font-weight: 600; }
+.dca-notes p { margin: 6px 0; }
