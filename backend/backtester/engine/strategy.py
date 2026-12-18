@@ -806,6 +806,8 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
         "funding": float(st[K.S_FUND]),
         "liquidations": int(st[K.S_LIQS]),
         "rebuys": int(st[K.S_ADDS]),
+        "rebuys_skipped": int(st[K.S_ADDSKIP]),
+        "rebuys_reduced": int(st[K.S_ADDCUT]),
         "trades_with_rebuys": int((tr[:, K.T_ADDS] > 0).sum()) if tr.shape[0] else 0,
         "max_rebuys": int(tr[:, K.T_ADDS].max()) if tr.shape[0] else 0,
         "max_margin": float(tr[:, K.T_MARGIN].max()) if tr.shape[0] else 0.0,
@@ -836,8 +838,14 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
         warnings.append(f"{summary['ambiguous_exits']} operación(es) tocaron el SL y el TP en la misma vela de 1 m sin datos de 1 s: "
                         "se asumió que primero tocó el stop (regla conservadora). Están marcadas en la lista.")
     if summary["skipped_entries"]:
-        warnings.append(f"{summary['skipped_entries']} entrada(s) o recompra(s) no se hicieron: la orden quedaba por debajo de "
-                        f"{MIN_NOTIONAL:.0f} USDT (mínimo de Binance) o no alcanzaba el capital libre.")
+        warnings.append(f"{summary['skipped_entries']} entrada(s) no se hicieron: la orden quedaba por debajo de "
+                        f"{MIN_NOTIONAL:.0f} USDT (mínimo de Binance) o no alcanzaba el capital.")
+    if summary["rebuys_reduced"]:
+        warnings.append(f"{summary['rebuys_reduced']} recompra(s) se hicieron con menos margen del pedido: no alcanzaba "
+                        "el capital libre y se usó lo que quedaba.")
+    if summary["rebuys_skipped"]:
+        warnings.append(f"{summary['rebuys_skipped']} recompra(s) no se hicieron: sin capital libre suficiente para "
+                        f"una orden de {MIN_NOTIONAL:.0f} USDT (mínimo de Binance).")
     has_mark_any, no_mark_days = mark_info
     if summary["liquidations"]:
         warnings.append(f"La estrategia fue liquidada {summary['liquidations']} vez/veces (margen aislado).")

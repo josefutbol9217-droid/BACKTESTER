@@ -457,7 +457,8 @@ class LiveRunner:
         atr = ta.atr(b, self.cfg.atr_length)[-1] if n else np.nan
         if tgt == side:
             p = self.pos
-            if side != 0 and p.get("n_add", 0) < self.cfg.dca_max and s & (16 if side > 0 else 32):
+            if (side != 0 and p.get("n_add", 0) < self.cfg.dca_max and not p.get("no_room")
+                    and s & (16 if side > 0 else 32)):
                 close = float(b["close"][-1])
                 if side * (p["last_fill"] - close) >= p["last_fill"] * self.cfg.dca_min_dist_pct / 100:
                     self.add_to_position(float(atr))
@@ -495,13 +496,16 @@ class LiveRunner:
         price = self.c.last_price(self.symbol)
         margin = p["base_margin"] * self.cfg.dca_size_pct / 100 * self.cfg.dca_mult ** p["n_add"]
         step = self.rules["step"]
+        bal = self.c.balance_usdt()
+        room = bal["available"] / (1 + self.leverage * self.cfg.fee_taker_pct / 100) * 0.98
+        if margin > room:
+            self.event(f"La recompra pedía {margin:.2f} USDT de margen y hay {bal['available']:.2f} libres: "
+                       "se usa lo que queda.", "aviso")
+            margin = room
         qty = round(math.floor(margin * self.leverage / price / step + 1e-9) * step, 8)
         if qty <= 0 or qty * price < self.rules["min_notional"]:
             self.event(f"Recompra omitida: {qty} DOGE a {price} no llega al mínimo de Binance.", "aviso")
-            return
-        bal = self.c.balance_usdt()
-        if bal["available"] < qty * price / self.leverage:
-            self.event(f"Recompra omitida: no hay margen libre ({bal['available']:.2f} USDT).", "aviso")
+            p["no_room"] = True
             return
         r = self.c.market(self.symbol, "BUY" if side > 0 else "SELL", qty)
         px = r["price"] or price

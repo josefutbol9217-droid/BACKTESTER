@@ -288,9 +288,14 @@ def test_rebuy_needs_free_margin_and_moves_stop_loss():
     rules = {"long_entry": price_rule("mayor", 0.115), "long_exit": {"logic": "y", "conds": []},
              "long_add": price_rule("menor", 0.11), "short_entry": {"logic": "y", "conds": []},
              "short_exit": {"logic": "y", "conds": []}}
-    # 100 % del capital en la entrada: no queda margen para recomprar
+    # 100 % del capital en la entrada: no queda margen para recomprar (se intenta una sola vez)
     r = run_strategy(None, simple_cfg(rules=rules, dca_max=2), bars=bars_from(c))
-    assert list(trade_rows(r["_trades"]))[0]["adds"] == 0 and r["summary"]["skipped_entries"] >= 1
+    assert list(trade_rows(r["_trades"]))[0]["adds"] == 0 and r["summary"]["rebuys_skipped"] == 1
+    # 50 % + recompra del 100 % con el precio más abajo: no alcanza todo, se recompra con lo que queda
+    r = run_strategy(None, simple_cfg(rules=rules, size_value=50, dca_max=1), bars=bars_from(c))
+    t = list(trade_rows(r["_trades"]))[0]
+    assert t["adds"] == 1 and r["summary"]["rebuys_reduced"] == 1
+    assert 950 < t["margin"] <= 1000
     # SL 10 % desde 0.12 = 0.108: sin recompra salta; con recompra a 0.1084 el SL pasa a ≈0.1025 y no salta
     base = dict(rules=rules, size_value=30, sl_mode="pct", sl_value=10)
     t_no = list(trade_rows(run_strategy(None, simple_cfg(**base), bars=bars_from(c))["_trades"]))[0]

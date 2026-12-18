@@ -336,7 +336,7 @@ function Summary({ r }) {
           <Stat label="Peor caída en contra de una operación" value={`${num(s.worst_adverse_pct, 2)} %`} cls="neg"
             sub={`operación #${s.worst_adverse_trade} · aguanta sin liquidarse hasta ×${s.safe_leverage} de apalancamiento`} />
         )}
-        {s.rebuys > 0 && (
+        {(s.rebuys > 0 || s.rebuys_skipped > 0) && (
           <Stat label="Recompras" value={`${num(s.rebuys, 0)} en ${num(s.trades_with_rebuys, 0)} operaciones`}
             sub={`máximo ${s.max_rebuys} en una operación · margen máximo usado ${usd(s.max_margin)} USDT`} />
         )}

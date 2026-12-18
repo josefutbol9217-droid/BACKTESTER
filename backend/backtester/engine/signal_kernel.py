@@ -63,7 +63,10 @@ S_LASTF = 37    # precio de la última compra/venta de la posición (entrada o r
 S_EP0 = 38      # precio de la entrada inicial
 S_PADD = 39     # hay una recompra pendiente para la próxima apertura
 S_ADDS = 40     # recompras totales
-S_SIZE = 41
+S_ADDSKIP = 41  # recompras que no se pudieron hacer (por debajo del mínimo de Binance)
+S_ADDCUT = 42   # recompras hechas con menos margen del pedido (no alcanzaba el capital libre)
+S_NOROOM = 43   # en esta operación ya no queda capital para recomprar
+S_SIZE = 44
 
 # --- parámetros -------------------------------------------------------------------------------
 P_MAKER = 0
@@ -309,6 +312,7 @@ def _open(st, prm, side, raw_price, t, i, atr):
     st[S_BEST] = px
     st[S_WORST] = px
     st[S_NADD] = 0
+    st[S_NOROOM] = 0
     st[S_BASEM] = margin
     st[S_LASTF] = px
     st[S_EP0] = px
@@ -368,9 +372,20 @@ def _add(st, prm, raw_price, atr):
     if step > 0:
         q = np.floor(q / step + 1e-9) * step
     margin = q * px / lev
+    # si no alcanza el capital libre, se recompra con lo que queda (dejando para la comisión)
     free = equity(st, raw_price) - st[S_MARGIN]
-    if q <= 0 or q * px < prm[P_MINNOT] or margin > free * (1.0 + 1e-9):
-        st[S_SKIP] += 1
+    room = free / (1.0 + lev * prm[P_TAKER]) * 0.999
+    if margin > room:
+        q = room * lev / px
+        if step > 0:
+            q = np.floor(q / step + 1e-9) * step
+        margin = q * px / lev
+        if q > 0 and q * px >= prm[P_MINNOT]:
+            st[S_ADDCUT] += 1
+    if q <= 0 or q * px < prm[P_MINNOT]:
+        st[S_ADDSKIP] += 1
+        st[S_PADD] = 0
+        st[S_NOROOM] = 1  # sin capital: no se sigue intentando en esta operación
         return
     fee = q * px * prm[P_TAKER]
     st[S_CASH] -= fee
@@ -646,7 +661,7 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
             if tgt != side:
                 st[S_PEND] = 1
                 st[S_PTGT] = tgt
-            elif side != 0 and st[S_NADD] < prm[P_DCAN]:
+            elif side != 0 and st[S_NADD] < prm[P_DCAN] and st[S_NOROOM] == 0:
                 addbit = 16 if side > 0 else 32
                 if (s & addbit) and side * (st[S_LASTF] - tc[i]) >= st[S_LASTF] * prm[P_DCAD]:
                     st[S_PADD] = 1
