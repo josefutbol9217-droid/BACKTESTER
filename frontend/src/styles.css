@@ -45,7 +45,7 @@ button:hover { background: var(--panel); }
 .warn { color: #f0b90b; }
 .checks { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
 .radio { display: block; margin: 6px 0; }
-input[type=date], input[type=month], input:not([type]), input[type=text] {
+input[type=date], input[type=month], input:not([type]), input[type=text], input[type=password] {
   background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 4px; padding: 5px 8px; font: inherit; color-scheme: dark; }
 label input[type=date] { margin-left: 6px; }
 .btn { border: 1px solid var(--border); background: var(--bg); }
@@ -86,7 +86,7 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px 14px; }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field > span { color: var(--muted); font-size: 12px; }
-.field input[type=text], .field input[type=date] { width: 100%; }
+.field input[type=text], .field input[type=password], .field input[type=date] { width: 100%; }
 .advanced { margin-top: 14px; }
 .advanced summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
 .estimate { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: 4px; }
@@ -188,3 +188,20 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .dca-tbl td.neg { font-weight: 600; }
 .dca-notes p { margin: 6px 0; }
 .dca-cover { font-size: 14px; padding: 6px 10px; border-radius: 6px; background: var(--panel2, rgba(255,255,255,0.04)); }
+
+/* cuenta demo */
+.demo-banner { display: flex; flex-direction: column; gap: 4px; border-left: 4px solid #f0b90b; }
+.demo-log { max-height: 320px; overflow-y: auto; font-family: ui-monospace, Consolas, monospace; display: flex; flex-direction: column; gap: 2px; }
+
+/* dibujos en el gráfico */
+.draw-layer { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 2; overflow: hidden; }
+.draw-bar { position: absolute; left: 6px; top: 50%; transform: translateY(-50%); z-index: 4; display: flex; flex-direction: column; gap: 2px;
+  background: rgba(30, 34, 45, 0.92); border: 1px solid var(--border); border-radius: 6px; padding: 3px; }
+.draw-bar button { width: 30px; height: 28px; padding: 0; font-size: 15px; line-height: 1; border-radius: 4px; }
+.draw-bar button.on { background: #2962ff; color: #fff; }
+.draw-sep { height: 1px; background: var(--border); margin: 2px 0; }
+.draw-edit { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 4px; align-items: center;
+  background: rgba(30, 34, 45, 0.95); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+.draw-edit .swatch { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
+.draw-edit .swatch.on { border-color: #fff; }
+.draw-edit select { padding: 2px 4px; }

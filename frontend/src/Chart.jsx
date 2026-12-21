@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createChart, CrosshairMode, LineStyle, LineType } from 'lightweight-charts'
+import DrawingLayer, { DrawToolbar } from './Drawings.jsx'
 
 const THEME = {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: 12 },
@@ -128,7 +129,7 @@ function Legend({ items, hover, onToggle, onEdit, onRemove, ohlc, maxId, onMax }
   )
 }
 
-export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedMore }) {
+export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedMore, onDrawings }) {
   const needMore = useRef(onNeedMore)
   needMore.current = onNeedMore
   const mainBox = useRef(null)
@@ -136,6 +137,10 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
   const range = useRef(null) // posición visible, contada desde la última vela
   const [hover, setHover] = useState(null)
   const [maxId, setMaxId] = useState(null) // indicador en pantalla completa
+  const [api, setApi] = useState(null) // gráfico principal y serie de velas (para los dibujos)
+  const [tool, setTool] = useState('cursor')
+  const [magnet, setMagnet] = useState(() => { try { return localStorage.getItem('iman') !== '0' } catch { return true } })
+  const setMag = (v) => { setMagnet(v); try { localStorage.setItem('iman', v ? '1' : '0') } catch { /* sin almacenamiento */ } }
   useEffect(() => {
     if (!maxId) return
     const onKey = (e) => e.key === 'Escape' && setMaxId(null)
@@ -274,6 +279,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     candles.setData(T.map((t, i) => ({ time: t, open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i] })))
     firstSeries.push(candles)
     firstValues.push(data.close)
+    setApi({ chart: main, series: candles })
     for (const it of items) {
       if (!it.overlay || it.ind.style?.hidden) continue
       if (it.ind.type === 'volumen') {
@@ -319,7 +325,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     const r = range.current
     const start = r && r.tf === data.tf ? { from: n - r.from, to: n - r.to } : { from: n - 200, to: n + 5 }
     charts.forEach((c) => c.timeScale().setVisibleLogicalRange(start))
-    return () => charts.forEach((c) => c.remove())
+    return () => { setApi(null); charts.forEach((c) => c.remove()) }
   }, [data, styleKey])
 
   const n = data?.time?.length ?? 0
@@ -328,6 +334,16 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     <div className="legend-row ohlc">
       <b>DOGEUSDT · {data.tf}</b>
       {['A', 'M', 'm', 'C'].map((lab, j) => <span key={lab}>{lab} <span className={data.close[hi] >= data.open[hi] ? 'ok' : 'neg'}>{[data.open, data.high, data.low, data.close][j][hi]?.toFixed(5)}</span></span>)}
+      {(() => {
+        // como TradingView: cambio de la vela respecto al cierre anterior (en la primera, respecto a su apertura)
+        const ref = hi > 0 ? data.close[hi - 1] : data.open[hi]
+        const ch = data.close[hi] - ref
+        const pct = ref ? (ch / ref) * 100 : 0
+        const cls = ch >= 0 ? 'ok' : 'neg'
+        const sg = ch >= 0 ? '+' : '−'
+        return <span className={cls} title="Cambio respecto al cierre de la vela anterior">{sg}{Math.abs(ch).toFixed(5)} ({sg}{Math.abs(pct).toFixed(2).replace('.', ',')} %)</span>
+      })()}
+      <span className="muted" title="Rango de la vela: del mínimo al máximo">rango {((data.high[hi] / data.low[hi] - 1) * 100).toFixed(2).replace('.', ',')} %</span>
     </div>
   ) : null
   const toggle = (ind) => onChange(inds.map((x) => (x.id === ind.id ? { ...x, style: { ...x.style, hidden: !x.style?.hidden } } : x)))
@@ -338,6 +354,14 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     <div className="chart-wrap">
       <div className={`pane main ${maxPane ? 'collapsed' : ''}`}>
         <div ref={mainBox} className="pane-chart" />
+        {onDrawings && !maxPane && api && (
+          <DrawingLayer chart={api.chart} series={api.series} data={data} drawings={layout?.drawings} onChange={onDrawings}
+            tool={tool} setTool={setTool} magnet={magnet} />
+        )}
+        {onDrawings && !maxPane && (
+          <DrawToolbar tool={tool} setTool={setTool} magnet={magnet} setMagnet={setMag} count={layout?.drawings?.length ?? 0}
+            onClear={() => onDrawings([])} />
+        )}
         <Legend items={items.filter((x) => x.overlay)} ohlc={ohlc} {...legendProps} />
       </div>
       {panes.map((it) => (

@@ -73,6 +73,7 @@ class StartIn(BaseModel):
     strategy_id: str
     margin: float = 1.0
     leverage: int = 10
+    capital: float | None = None  # con capital: tamaño y recompras como en la estrategia
 
 
 @router.post("/start")
@@ -83,7 +84,7 @@ def start(body: StartIn):
         raise HTTPException(404, "Estrategia no encontrada") from None
     try:
         cfg = StrategyConfig.from_dict(s["config"])
-        live.start(cfg, body.strategy_id, body.margin, body.leverage)
+        live.start(cfg, body.strategy_id, body.margin, body.leverage, capital=body.capital)
     except (live.LiveError, ValueError) as exc:
         _err(exc)
     except Exception as exc:

@@ -158,6 +158,14 @@ def test_chart_data_with_indicators_and_layout(client):
                                                 "bb_mult": 2.0}
     assert client.get("/api/chart/layout").json() == saved
     assert client.put("/api/chart/layout", json={"layout": {"indicators": [{"type": "rsi", "params": {"length": 0}}]}}).status_code == 400
+    # dibujos: se guardan con sus puntos; lo inválido se descarta
+    draw = [{"id": "a", "type": "canal", "points": [{"time": 1, "price": 0.1}, {"time": 2, "price": 0.2},
+                                                  {"time": 3, "price": 0.15}], "color": "#f0b90b", "width": 3},
+            {"id": "b", "type": "nada", "points": [{"time": 1, "price": 1}]},
+            {"id": "c", "type": "horizontal", "points": []}]
+    saved = client.put("/api/chart/layout", json={"layout": {**lay, "drawings": draw}}).json()
+    assert [d["id"] for d in saved["drawings"]] == ["a"] and saved["drawings"][0]["width"] == 3
+    assert client.get("/api/chart/layout").json()["drawings"] == saved["drawings"]
 
 
 def test_chart_rsi_smoothing_and_multi_timeframe(client):

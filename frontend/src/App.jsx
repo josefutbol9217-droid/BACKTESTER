@@ -4,10 +4,11 @@ import BotsView from './BotsView.jsx'
 import StrategiesView from './StrategiesView.jsx'
 import DataView from './DataView.jsx'
 import SettingsView from './SettingsView.jsx'
+import DemoView from './DemoView.jsx'
 import { getJSON, sendJSON, startHeartbeat } from './api.js'
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1D']
-const TABS = [['chart', 'Gráfico'], ['bots', 'Bots de grid'], ['strategies', 'Estrategias'], ['data', 'Datos'], ['settings', 'Configuración']]
+const TABS = [['chart', 'Gráfico'], ['bots', 'Bots de grid'], ['strategies', 'Estrategias'], ['demo', 'Cuenta demo'], ['data', 'Datos'], ['settings', 'Configuración']]
 
 function chromeVersion() {
   const m = navigator.userAgent.match(/Chrom(?:e|ium)\/([\d.]+)/)
@@ -88,12 +89,13 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
     loading.current = false
   }, [res, layout])
 
-  const change = (indicators) => {
-    const lay = { ...layout, indicators }
+  const save = (lay) => {
     setLayout(lay)
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => sendJSON('/api/chart/layout', 'PUT', { layout: lay }).catch((e) => setError(e.message)), 400)
   }
+  const change = (indicators) => save({ ...layout, indicators })
+  const changeDrawings = (drawings) => save({ ...layout, drawings })
   const add = (type) => {
     if (layout.indicators.length >= 12) { setError('Como mucho 12 indicadores en el gráfico'); return }
     const ind = newIndicator(type, catalog, layout.indicators)
@@ -102,7 +104,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
   }
   return (
     <>
-      <Chart data={res} layout={layout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} />
+      <Chart data={res} layout={layout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} onDrawings={changeDrawings} />
       {picker && catalog && <IndicatorPicker catalog={catalog} onPick={add} onClose={() => setPicker(false)} />}
       {editing && catalog && (
         <IndicatorSettings ind={editing} catalog={catalog} timeframes={TIMEFRAMES} chartTf={tf} onClose={() => setEditing(null)}
@@ -156,6 +158,7 @@ export default function App() {
         {tab === 'chart' && <ChartView tf={tf} version={version} goData={() => setTab('data')} picker={picker} setPicker={setPicker} />}
         {tab === 'bots' && <BotsView />}
         {tab === 'strategies' && <StrategiesView />}
+        {tab === 'demo' && <DemoView />}
         {tab === 'data' && <DataView onDataChanged={bump} />}
         {tab === 'settings' && <SettingsView diag={diag} onSaved={bump} />}
         {showDiag && <Diagnostics diag={diag} onClose={() => setShowDiag(false)} />}

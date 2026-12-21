@@ -192,6 +192,22 @@ def test_rebuy_on_demo_averages_and_moves_stop(fake):
     assert r.trades[-1]["adds"] == 1 and r.trades[-1]["pnl"] == pytest.approx(158 * (0.21 - avg))
 
 
+def test_capital_mode_uses_strategy_size_and_limit_rebuys_in_pct(fake):
+    """Con capital asignado: entrada con el % de la estrategia y recompras de la tabla en % del capital,
+    que se compran en cuanto el precio llega a su distancia (sin esperar el cierre de la vela)."""
+    cfg = make_cfg(size_mode="pct", size_value=50, dca_margin_mode="pct", dca_steps=[{"margin": 25, "dist_pct": 10}])
+    c = live.DemoClient("k" * 30, "s" * 30, transport=fake.transport())
+    r = live.LiveRunner(c, cfg, "x", 1.0, 2, clock=lambda: fake.now / 1000, sleep=lambda s: None, capital=100)
+    r.prepare()
+    r.last_bar = (fake.now // MIN - 1) * MIN
+    advance(fake, r, 1, close=0.13)  # entrada: 50 % de 100 = 50 USDT × 2 → 769 DOGE
+    assert fake.orders[-1]["qty"] == 769.0
+    fake.price = 0.1169  # −10,1 % desde la entrada, dentro de la vela
+    r.tick()
+    assert r.pos["n_add"] == 1 and fake.orders[-1] == {"side": "BUY", "qty": 427.0, "reduce": False, "price": 0.1169}
+    assert r.snapshot()["capital"] == 100
+
+
 def test_checks_before_starting(fake):
     r = runner(fake, margin=0.4, lev=10)  # 4 USDT < 5 USDT mínimo
     with pytest.raises(live.LiveError, match="mínimo"):

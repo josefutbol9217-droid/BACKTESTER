@@ -137,6 +137,38 @@ def get_layout():
     return DEFAULT_LAYOUT
 
 
+DRAWING_TYPES = {"tendencia", "rayo", "extendida", "horizontal", "vertical", "canal", "rectangulo", "medir"}
+MAX_DRAWINGS = 300
+
+
+def clean_drawings(raw) -> list[dict]:
+    """Dibujos del gráfico (líneas, canales…): puntos en tiempo (s, UTC) y precio. Se descarta lo inválido."""
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for d in raw[:MAX_DRAWINGS]:
+        if not isinstance(d, dict) or d.get("type") not in DRAWING_TYPES:
+            continue
+        pts = []
+        for p in d.get("points") or []:
+            try:
+                t, pr = float(p["time"]), float(p["price"])
+            except (KeyError, TypeError, ValueError):
+                break
+            if not (math.isfinite(t) and math.isfinite(pr)):
+                break
+            pts.append({"time": t, "price": pr})
+        if not 1 <= len(pts) <= 3:
+            continue
+        color = d.get("color") if isinstance(d.get("color"), str) and len(d.get("color")) <= 30 else "#2962ff"
+        try:
+            width = min(6.0, max(1.0, float(d.get("width", 2))))
+        except (TypeError, ValueError):
+            width = 2.0
+        out.append({"id": str(d.get("id", ""))[:40], "type": d["type"], "points": pts, "color": color, "width": width})
+    return out
+
+
 class LayoutIn(BaseModel):
     layout: dict
 
@@ -151,9 +183,10 @@ def put_layout(body: LayoutIn):
         raise HTTPException(400, str(exc)) from None
     styles = [i.get("style") if isinstance(i.get("style"), dict) else {} for i in inds]
     data = {"indicators": [{**c, "style": s, "tfs": clean_tfs(i.get("tfs"))}
-                           for c, s, i in zip(clean, styles, inds)]}
+                           for c, s, i in zip(clean, styles, inds)],
+            "drawings": clean_drawings(lay.get("drawings"))}
     text = json.dumps(data, ensure_ascii=False)
-    if len(text) > 100_000:
+    if len(text) > 400_000:
         raise HTTPException(400, "La configuración del gráfico es demasiado grande")
     p = _layout_path()
     tmp = p.with_suffix(".tmp")

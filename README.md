@@ -111,6 +111,21 @@ cada margen y distancia se puede optimizar.
 - La tabla y el resultado muestran **hasta qué caída aguanta** la posición con todas las recompras hechas.
 - Margen aislado: la pérdida abierta de la posición no resta del saldo libre para recomprar.
 
+### Dibujos en el gráfico
+
+A la izquierda del gráfico hay una barra como la de TradingView: línea de tendencia, rayo, línea extendida,
+horizontal, vertical, canal paralelo, rectángulo y **medir** (precio, % y velas entre dos puntos). Con el
+**imán** (🧲) cada punto se pega a la apertura, máximo, mínimo o cierre de la vela. Con el cursor se elige un
+dibujo para moverlo, cambiarle el color o el grosor, o borrarlo (Supr). Los dibujos se guardan y se ven en
+todas las temporalidades. La leyenda muestra además el cambio de cada vela respecto al cierre anterior (en
+precio y en %) y su rango.
+
+### Cuenta demo
+
+La pestaña **Cuenta demo** corre una estrategia guardada en Binance Demo Trading (dinero de prueba): con
+«Como en la estrategia» usa su tamaño y sus recompras sobre el capital que le asignes. Solo usa las claves
+de la cuenta demo; no puede operar con dinero real.
+
 ### Grid en el gráfico
 
 Al crear o editar un bot de grid, «Ver el grid en el gráfico» dibuja el recuadro del rango (entre las fechas del

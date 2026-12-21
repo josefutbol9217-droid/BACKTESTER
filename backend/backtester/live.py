@@ -273,13 +273,16 @@ def _iso(ms: int | float | None) -> str | None:
 # --- el bot ------------------------------------------------------------------------------------
 class LiveRunner:
     def __init__(self, client: DemoClient, cfg: StrategyConfig, strategy_id: str, margin: float, leverage: int,
-                 clock=time.time, sleep=None):
+                 clock=time.time, sleep=None, capital: float | None = None):
         self.c = client
         self.cfg = cfg
         self.sid = strategy_id
         self.symbol = cfg.symbol
         self.margin = float(margin)
         self.leverage = int(leverage)
+        # con «capital asignado», el tamaño de la entrada y de las recompras sale de la estrategia (como en el
+        # backtest) sobre ese capital más lo ganado/perdido por el bot; si no, cada entrada usa `margin` USDT
+        self.capital = float(capital) if capital else None
         self.tf = cfg.timeframe
         self.tf_ms = TF_MS[self.tf]
         self.along = cfg.direction in ("ambos", "long")
@@ -317,6 +320,7 @@ class LiveRunner:
             return {
                 "state": self.state, "message": self.message, "strategy_id": self.sid, "strategy": self.cfg.name,
                 "symbol": self.symbol, "timeframe": self.tf, "margin": self.margin, "leverage": self.leverage,
+                "capital": self.capital, "capital_now": self.capital_now() if self.capital is not None else None,
                 "direction": self.cfg.direction, "started": _iso(self.started), "last_bar": _iso(self.last_bar),
                 "last_signal": self.last_signal, "next_check": _iso(self.next_check), "price": self.price,
                 "position": dict(self.pos, opened=_iso(self.pos["opened"])), "account": dict(self.account),
@@ -337,21 +341,43 @@ class LiveRunner:
                             "Ciérrala (botón «Cerrar posición») antes de arrancar.")
         price = self.c.last_price(self.symbol)
         qty = self._qty(price)
+        if self.capital is not None and (qty <= 0 or qty * price < self.rules["min_notional"]):
+            raise LiveError(f"Con el tamaño de la estrategia sobre {self.capital:g} USDT la entrada sería de "
+                            f"{qty * price:.2f} USDT de posición: no llega al mínimo de Binance "
+                            f"({self.rules['min_notional']:g} USDT). Asigna más capital o sube el apalancamiento.")
         if qty <= 0 or qty * price < self.rules["min_notional"]:
             need = self.rules["min_notional"] / self.leverage
             raise LiveError(f"Con {self.margin:g} USDT × {self.leverage} = {self.margin * self.leverage:g} USDT de "
                             f"posición, no llega al mínimo de Binance ({self.rules['min_notional']:g} USDT). "
                             f"Usa al menos {math.ceil(need * 100) / 100:g} USDT de margen con ese apalancamiento.")
         bal = self.c.balance_usdt()
-        if bal["available"] < self.margin:
-            raise LiveError(f"La cuenta demo tiene {bal['available']:.2f} USDT disponibles y pediste {self.margin:g}.")
+        need_bal = self.capital if self.capital is not None else self.margin
+        if bal["available"] < need_bal:
+            raise LiveError(f"La cuenta demo tiene {bal['available']:.2f} USDT disponibles y pediste {need_bal:g}.")
         self.c.setup(self.symbol, self.leverage)
         self.account = bal
         self.price = price
 
+    def capital_now(self) -> float:
+        return (self.capital or 0.0) + sum(t["pnl"] for t in self.trades)
+
+    def entry_margin(self) -> float:
+        if self.capital is None:
+            return self.margin
+        cfg = self.cfg
+        cap = self.capital_now()
+        if cfg.size_mode == "pct":
+            m = cap * cfg.size_value / 100
+        elif cfg.size_mode == "usdt":
+            m = cfg.size_value
+        else:
+            return -1.0  # cantidad fija de DOGE
+        return min(m, cap / (1 + self.leverage * cfg.fee_taker_pct / 100))
+
     def _qty(self, price: float) -> float:
         step = self.rules["step"]
-        q = self.margin * self.leverage / price
+        m = self.entry_margin()
+        q = self.cfg.size_value if m < 0 else m * self.leverage / price
         q = math.floor(q / step + 1e-9) * step
         return round(q, 8)
 
@@ -363,8 +389,12 @@ class LiveRunner:
         # la vela que está cerrando ahora ya «pasó»: se empieza a operar desde la próxima señal
         now = int(self.clock() * 1000)
         self.last_bar = (now // self.tf_ms - 1) * self.tf_ms
-        self.event(f"Iniciado: «{self.cfg.name}» en {self.symbol} {self.tf}, margen {self.margin:g} USDT × "
-                   f"{self.leverage} (posición ≈ {self.margin * self.leverage:g} USDT). Cuenta DEMO.")
+        if self.capital is not None:
+            self.event(f"Iniciado: «{self.cfg.name}» en {self.symbol} {self.tf}, capital asignado {self.capital:g} USDT "
+                       f"× {self.leverage}, tamaño y recompras como en la estrategia. Cuenta DEMO.")
+        else:
+            self.event(f"Iniciado: «{self.cfg.name}» en {self.symbol} {self.tf}, margen {self.margin:g} USDT × "
+                       f"{self.leverage} (posición ≈ {self.margin * self.leverage:g} USDT). Cuenta DEMO.")
         self._thread = threading.Thread(target=self._loop, name="demo-bot", daemon=True)
         self._thread.start()
 
@@ -482,7 +512,9 @@ class LiveRunner:
         if qty <= 0 or qty * price < self.rules["min_notional"]:
             self.event(f"No se abrió: {qty} DOGE a {price} no llega al mínimo de Binance.", "aviso")
             return
-        eq0 = self.c.balance_usdt().get("balance", 0.0) if self.cfg.dca_margin_mode == "pct" else 0.0
+        eq0 = 0.0
+        if self.cfg.dca_margin_mode == "pct":
+            eq0 = self.capital_now() if self.capital is not None else self.c.balance_usdt().get("balance", 0.0)
         r = self.c.market(self.symbol, "BUY" if side > 0 else "SELL", qty)
         px = r["price"] or price
         self._set_open(side, r["qty"], px, atr)
@@ -649,12 +681,15 @@ def last_history() -> dict:
         return {"trades": [], "events": []}
 
 
-def start(cfg: StrategyConfig, strategy_id: str, margin: float, leverage: int, transport=None) -> LiveRunner:
+def start(cfg: StrategyConfig, strategy_id: str, margin: float, leverage: int, transport=None,
+          capital: float | None = None) -> LiveRunner:
     global _runner
     keys = load_keys()
     if not keys:
         raise LiveError("Primero guarda las claves de tu cuenta de Binance Demo Trading.")
-    if not 0.5 <= float(margin) <= 100000:
+    if capital is not None and not 1 <= float(capital) <= 1_000_000:
+        raise LiveError("El capital asignado debe estar entre 1 y 1 000 000 USDT (de prueba).")
+    if capital is None and not 0.5 <= float(margin) <= 100000:
         raise LiveError("El margen debe estar entre 0,5 y 100 000 USDT (de prueba).")
     if not 1 <= int(leverage) <= 125:
         raise LiveError("El apalancamiento debe estar entre 1 y 125.")
@@ -662,7 +697,7 @@ def start(cfg: StrategyConfig, strategy_id: str, margin: float, leverage: int, t
         if _runner is not None and _runner.running:
             raise LiveError("Ya hay una estrategia corriendo en la cuenta demo. Detenla primero.")
         client = DemoClient(keys["api_key"], keys["api_secret"], transport=transport)
-        r = LiveRunner(client, cfg, strategy_id, margin, leverage)
+        r = LiveRunner(client, cfg, strategy_id, margin, leverage, capital=capital)
         r.start()
         _runner = r
     return r

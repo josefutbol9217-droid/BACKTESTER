@@ -59,6 +59,9 @@ export default function DemoView() {
   const [sid, setSid] = useState('')
   const [margin, setMargin] = useState(1)
   const [lev, setLev] = useState(10)
+  const [mode, setMode] = useState('estrategia') // «estrategia»: capital asignado; «fijo»: margen fijo por operación
+  const [capital, setCapital] = useState(100)
+  const [scfg, setScfg] = useState(null)
   const [st, setSt] = useState(null)
   const [acct, setAcct] = useState(null)
   const [err, setErr] = useState(null)
@@ -71,6 +74,16 @@ export default function DemoView() {
     getJSON('/api/strategies').then((l) => { setList(l); if (l[0]) setSid((s) => s || l[0].id) }).catch(() => {})
   }, [])
   useEffect(() => { if (cfg?.has_keys) loadAcct() }, [cfg])
+  // al elegir la estrategia se toman su capital y su apalancamiento (Binance solo acepta enteros)
+  useEffect(() => {
+    if (!sid) return
+    getJSON(`/api/strategies/${sid}`).then((s) => {
+      const c = s.config ?? s
+      setScfg(c)
+      if (c.capital) setCapital(c.capital)
+      if (c.leverage) setLev(Math.max(1, Math.round(c.leverage)))
+    }).catch(() => setScfg(null))
+  }, [sid])
   useEffect(() => {
     let alive = true
     const poll = () => getJSON('/api/demo/status').then((s) => alive && setSt(s)).catch(() => {})
@@ -85,7 +98,12 @@ export default function DemoView() {
     try { setSt(await fn()); loadAcct() } catch (e) { setErr(e.message) }
     setBusy(false)
   }
-  const start = () => act(() => sendJSON('/api/demo/start', 'POST', { strategy_id: sid, margin, leverage: lev }))
+  const start = () => act(() => sendJSON('/api/demo/start', 'POST',
+    { strategy_id: sid, margin, leverage: lev, capital: mode === 'estrategia' ? capital : null }))
+  const sizeTxt = scfg ? (scfg.size_mode === 'pct' ? `${scfg.size_value} % del capital` : scfg.size_mode === 'usdt' ? `${scfg.size_value} USDT de margen` : `${scfg.size_value} DOGE`) : '—'
+  const entryM = scfg ? (scfg.size_mode === 'pct' ? capital * scfg.size_value / 100 : scfg.size_mode === 'usdt' ? scfg.size_value : null) : null
+  const nSteps = scfg?.dca_steps?.length ?? 0
+  const levNotInt = scfg && Math.round(scfg.leverage) !== Number(scfg.leverage)
   const stop = (close) => {
     if (close && !window.confirm('¿Detener y cerrar la posición abierta a mercado en la cuenta demo?')) return
     act(() => sendJSON('/api/demo/stop', 'POST', { close }))
@@ -117,14 +135,38 @@ export default function DemoView() {
               {list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>
           </Field>
-          <Field label="Margen por operación (USDT de prueba)" hint="El dinero que pones en cada operación">
-            <NumInput value={margin} onChange={setMargin} />
+          <Field label="Tamaño de cada operación">
+            <select value={mode} disabled={running} onChange={(e) => setMode(e.target.value)}>
+              <option value="estrategia">Como en la estrategia (capital asignado)</option>
+              <option value="fijo">Margen fijo por operación</option>
+            </select>
           </Field>
-          <Field label="Apalancamiento" hint="Margen aislado">
-            <NumInput value={lev} step={1} onChange={setLev} />
+          {mode === 'estrategia' ? (
+            <Field label="Capital asignado (USDT de prueba)" hint="Crece o baja con lo que gane o pierda el bot">
+              <NumInput value={capital} onChange={setCapital} />
+            </Field>
+          ) : (
+            <Field label="Margen por operación (USDT de prueba)" hint="El dinero que pones en cada operación">
+              <NumInput value={margin} onChange={setMargin} />
+            </Field>
+          )}
+          <Field label="Apalancamiento" hint="Margen aislado · Binance solo acepta números enteros">
+            <NumInput value={lev} step={1} onChange={(v) => setLev(Math.max(1, Math.round(Number(v) || 1)))} />
           </Field>
-          <Field label="Tamaño de la posición"><b style={{ padding: '6px 0' }}>{n2((Number(margin) || 0) * (Number(lev) || 0))} USDT</b></Field>
+          <Field label="Tamaño de la entrada">
+            <b style={{ padding: '6px 0' }}>{mode === 'estrategia'
+              ? (entryM == null ? sizeTxt : `${n2(entryM)} USDT × ${lev} = ${n2(entryM * lev)} USDT`)
+              : `${n2((Number(margin) || 0) * (Number(lev) || 0))} USDT`}</b>
+          </Field>
         </div>
+        {mode === 'estrategia' && scfg && (
+          <p className="muted small">Entrada: {sizeTxt}. {nSteps > 0
+            ? <>Recompras: {nSteps} de la tabla ({scfg.dca_margin_mode === 'pct' ? '% del capital' : 'USDT'}), {(scfg.dca_order ?? 'limite') === 'limite'
+              ? 'se compran en cuanto el precio llega a su distancia (el programa revisa el precio cada 5 segundos)'
+              : 'se revisan al cierre de cada vela'}.</>
+            : 'Sin recompras.'}</p>
+        )}
+        {levNotInt && <p className="warn small">La estrategia usa ×{scfg.leverage} y Binance solo acepta apalancamientos enteros: aquí se usará ×{lev}.</p>}
         <p className="muted small">Binance exige al menos 5 USDT de posición (margen × apalancamiento). El stop loss, take profit y trailing de la estrategia los vigila el programa cada 5 segundos y cierran a mercado.</p>
         <div className="row gap">
           {!running ? (
@@ -156,6 +198,7 @@ export default function DemoView() {
           <Stat label="Stops" value={pos?.side ? [pos.sl && `SL ${n5(pos.sl)}`, pos.tp && `TP ${n5(pos.tp)}`, pos.trail && `Trail ${n5(pos.trail)}`].filter(Boolean).join(' · ') || 'sin SL/TP' : '—'} />
           <Stat label="Última vela revisada" value={st?.last_signal?.bar ?? st?.last_bar ?? '—'} sub={st?.last_signal ? (st.last_signal.signals.length ? `señal: ${st.last_signal.signals.join(', ')}` : 'sin señal') : null} />
           <Stat label="Próxima revisión (UTC)" value={running ? st?.next_check ?? '—' : '—'} />
+          {st?.capital != null && <Stat label="Capital del bot" value={`${n2(st.capital_now)} USDT`} sub={`asignado ${n2(st.capital)}`} cls={st.capital_now >= st.capital ? 'ok' : 'neg'} />}
           <Stat label="Operaciones cerradas" value={trades.length} sub={trades.length ? `${wins} ganadoras · resultado ${n2(pnl)} USDT` : null} cls={pnl >= 0 ? 'ok' : 'neg'} />
         </div>
         {acct?.hedge_mode && <p className="warn small">La cuenta demo está en modo cobertura (Hedge): cámbiala a «unidireccional» (One-way) en las preferencias de futuros de Binance Demo.</p>}
@@ -169,7 +212,7 @@ export default function DemoView() {
             <tbody>
               {[...trades].reverse().map((t, i) => (
                 <tr key={i}>
-                  <td className={t.side === 'long' ? 'ok' : 'neg'}>{t.side}</td><td>{t.qty}</td><td>{n5(t.entry)}</td><td>{n5(t.exit)}</td>
+                  <td className={t.side === 'long' ? 'ok' : 'neg'}>{t.side}{t.adds ? ` (+${t.adds} rec.)` : ''}</td><td>{t.qty}</td><td>{n5(t.entry)}</td><td>{n5(t.exit)}</td>
                   <td>{t.opened ?? '—'}</td><td>{t.closed}</td>
                   <td className={t.pnl >= 0 ? 'ok' : 'neg'}>{n2(t.pnl)} USDT ({t.pnl_pct} %)</td><td>{t.reason}</td>
                 </tr>
