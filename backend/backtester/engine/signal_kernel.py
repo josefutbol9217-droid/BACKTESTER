@@ -154,7 +154,8 @@ def new_state(capital: float) -> np.ndarray:
 def equity(st, p):
     if st[S_SIDE] == 0:
         return st[S_CASH]
-    return st[S_CASH] + st[S_SIDE] * st[S_QTY] * (p - st[S_ENTRY])
+    # margen aislado: la pérdida abierta no pasa del margen de la posición
+    return st[S_CASH] + max(st[S_SIDE] * st[S_QTY] * (p - st[S_ENTRY]), -st[S_MARGIN])
 
 
 @njit(cache=_CACHE)
@@ -182,8 +183,55 @@ def _stop(st):
 
 
 @njit(cache=_CACHE)
+def _liquidate(st, prm, t, i, flags, trades):
+    """Margen aislado: se pierde todo el margen de la posición (el resto lo toma el fondo de seguro)."""
+    side = st[S_SIDE]
+    q = st[S_QTY]
+    lp = st[S_LIQ]
+    loss = st[S_MARGIN]
+    st[S_CASH] -= loss
+    k = int(st[S_NT])
+    if k < trades.shape[0]:
+        trades[k, T_SIDE] = side
+        trades[k, T_QTY] = q
+        trades[k, T_ET] = st[S_ENT_T]
+        trades[k, T_EP] = st[S_ENTRY]
+        trades[k, T_XT] = t
+        trades[k, T_XP] = lp
+        trades[k, T_PNL] = -loss - st[S_TFEES] + st[S_TFUND]
+        trades[k, T_FEES] = st[S_TFEES]
+        trades[k, T_FUND] = st[S_TFUND]
+        trades[k, T_REASON] = R_LIQ
+        trades[k, T_FLAGS] = int(st[S_FLAGS]) | flags
+        trades[k, T_BEST] = st[S_BEST]
+        trades[k, T_WORST] = lp
+        trades[k, T_EI] = st[S_ENT_I]
+        trades[k, T_XI] = i
+        trades[k, T_MARGIN] = st[S_MARGIN]
+        trades[k, T_ADDS] = st[S_NADD]
+        trades[k, T_EP0] = st[S_EP0]
+        st[S_NT] = k + 1
+    st[S_LIQS] += 1
+    st[S_SIDE] = 0
+    st[S_QTY] = 0.0
+    st[S_SL] = np.nan
+    st[S_TP] = np.nan
+    st[S_TRSTOP] = np.nan
+    st[S_FLAGS] = 0
+    st[S_BETRIG] = np.nan
+    st[S_BEON] = 0
+    st[S_PADD] = 0
+
+
+@njit(cache=_CACHE)
 def _close(st, prm, px, fee_rate, t, i, reason, flags, trades):
     side = st[S_SIDE]
+    lp = st[S_LIQ]
+    if lp > 0 and ((side > 0 and px < lp) or (side < 0 and px > lp)):
+        # el precio de salida queda más allá de la liquidación (p. ej. un stop más lejos que ella):
+        # en margen aislado la posición se liquida antes, y no se pierde más que el margen
+        _liquidate(st, prm, t, i, flags, trades)
+        return
     q = st[S_QTY]
     gross = side * q * (px - st[S_ENTRY])
     fee = q * px * fee_rate
@@ -230,47 +278,6 @@ def _close(st, prm, px, fee_rate, t, i, reason, flags, trades):
 
 
 @njit(cache=_CACHE)
-def _liquidate(st, prm, t, i, flags, trades):
-    """Margen aislado: se pierde todo el margen de la posición (el resto lo toma el fondo de seguro)."""
-    side = st[S_SIDE]
-    q = st[S_QTY]
-    lp = st[S_LIQ]
-    loss = st[S_MARGIN]
-    st[S_CASH] -= loss
-    k = int(st[S_NT])
-    if k < trades.shape[0]:
-        trades[k, T_SIDE] = side
-        trades[k, T_QTY] = q
-        trades[k, T_ET] = st[S_ENT_T]
-        trades[k, T_EP] = st[S_ENTRY]
-        trades[k, T_XT] = t
-        trades[k, T_XP] = lp
-        trades[k, T_PNL] = -loss - st[S_TFEES] + st[S_TFUND]
-        trades[k, T_FEES] = st[S_TFEES]
-        trades[k, T_FUND] = st[S_TFUND]
-        trades[k, T_REASON] = R_LIQ
-        trades[k, T_FLAGS] = int(st[S_FLAGS]) | flags
-        trades[k, T_BEST] = st[S_BEST]
-        trades[k, T_WORST] = lp
-        trades[k, T_EI] = st[S_ENT_I]
-        trades[k, T_XI] = i
-        trades[k, T_MARGIN] = st[S_MARGIN]
-        trades[k, T_ADDS] = st[S_NADD]
-        trades[k, T_EP0] = st[S_EP0]
-        st[S_NT] = k + 1
-    st[S_LIQS] += 1
-    st[S_SIDE] = 0
-    st[S_QTY] = 0.0
-    st[S_SL] = np.nan
-    st[S_TP] = np.nan
-    st[S_TRSTOP] = np.nan
-    st[S_FLAGS] = 0
-    st[S_BETRIG] = np.nan
-    st[S_BEON] = 0
-    st[S_PADD] = 0
-
-
-@njit(cache=_CACHE)
 def _distance(mode, val, price, atr):
     if mode == 1:
         return price * val
@@ -293,12 +300,14 @@ def _open(st, prm, side, raw_price, t, i, atr):
     if prm[P_SMODE] == 2:
         q = prm[P_SVAL]
     else:
-        margin = cash * prm[P_SVAL] if prm[P_SMODE] == 0 else min(prm[P_SVAL], cash)
+        margin = cash * prm[P_SVAL] if prm[P_SMODE] == 0 else prm[P_SVAL]
+        # como en Binance, el margen más la comisión de apertura tienen que caber en el saldo
+        margin = min(margin, cash / (1.0 + lev * prm[P_TAKER]))
         q = margin * lev / px
     if step > 0:
         q = np.floor(q / step + 1e-9) * step
     margin = q * px / lev
-    if q <= 0 or q * px < prm[P_MINNOT] or margin > cash * (1.0 + 1e-9):
+    if q <= 0 or q * px < prm[P_MINNOT] or margin + q * px * prm[P_TAKER] > cash * (1.0 + 1e-9):
         st[S_SKIP] += 1
         return
     fee = q * px * prm[P_TAKER]

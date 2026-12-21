@@ -883,6 +883,12 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
     has_mark_any, no_mark_days = mark_info
     if summary["liquidations"]:
         warnings.append(f"La estrategia fue liquidada {summary['liquidations']} vez/veces (margen aislado).")
+    if cfg.sl_mode == "pct" and cfg.leverage > 1:
+        liq_dist = (1 - (1 - 1 / cfg.leverage) / (1 - cfg.mmr_pct / 100)) * 100
+        if cfg.sl_value >= liq_dist:
+            warnings.append(f"El stop loss ({cfg.sl_value:g} %) está más lejos que la liquidación (≈{liq_dist:.1f} % con "
+                            f"×{cfg.leverage:g}): la posición se liquida antes de llegar al stop. Usa un stop más cerca "
+                            f"o menos apalancamiento.")
     if st[K.S_NOMARK] and not has_mark_any:
         warnings.append("No hay velas de precio de marca: la liquidación se estimó con el último precio.")
     elif no_mark_days and st[K.S_NOMARK]:

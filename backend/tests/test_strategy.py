@@ -149,7 +149,8 @@ def test_signal_at_close_executes_at_next_open():
     assert len(t) == 1
     assert t[0]["entry_time"] * 1000 == T0 + 11 * 60_000
     assert math.isclose(t[0]["entry_price"], 0.111 * 1.001)
-    assert t[0]["qty"] == math.floor(1000 / (0.111 * 1.001))
+    # el margen más la comisión de apertura caben en el saldo
+    assert t[0]["qty"] == math.floor(1000 / 1.0005 / (0.111 * 1.001))
     assert t[0]["reason"] == "fin de la prueba"
 
 
@@ -341,6 +342,19 @@ def test_liquidation_isolated_with_mark(tmp_path):
     assert math.isclose(t[0]["pnl"], -margin - q * 0.11 * 0.0005)
     assert math.isclose(r["summary"]["final"], 1000 + t[0]["pnl"])
     assert r["summary"]["liquidations"] == 1 and not any("marca" in w for w in r["warnings"])
+
+
+def test_stop_beyond_liquidation_liquidates_and_never_loses_more_than_margin():
+    """Un stop más lejos que la liquidación (SL 20 % con ×5): la posición se liquida antes, y con todo el
+    capital en juego el saldo nunca queda negativo."""
+    c = np.concatenate([np.full(10, 0.1), [0.11], np.full(3, 0.11), [0.08], np.full(5, 0.08)])
+    cfg = simple_cfg(leverage=5, sl_mode="pct", sl_value=20, fee_taker_pct=0.05, mmr_pct=0.65)
+    r = run_strategy(None, cfg, bars=bars_from(c))
+    t = list(trade_rows(r["_trades"]))
+    assert t[0]["reason"] == "liquidación"
+    assert t[0]["exit_price"] > 0.11 * 0.8  # se liquida antes de llegar al stop (0.088)
+    assert r["summary"]["final"] >= 0
+    assert any("más lejos que la liquidación" in w for w in r["warnings"])
 
 
 def test_funding_long_pays_short_receives(tmp_path):
