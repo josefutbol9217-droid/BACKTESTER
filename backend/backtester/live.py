@@ -459,7 +459,8 @@ class LiveRunner:
             p = self.pos
             steps = self.cfg.dca_steps
             n_max = len(steps) if steps else self.cfg.dca_max
-            if (side != 0 and p.get("n_add", 0) < n_max and not p.get("no_room")
+            limit_mode = bool(steps) and self.cfg.dca_order == "limite"  # esas se revisan con cada precio
+            if (side != 0 and not limit_mode and p.get("n_add", 0) < n_max and not p.get("no_room")
                     and s & (16 if side > 0 else 32)):
                 close = float(b["close"][-1])
                 if steps:
@@ -481,9 +482,11 @@ class LiveRunner:
         if qty <= 0 or qty * price < self.rules["min_notional"]:
             self.event(f"No se abrió: {qty} DOGE a {price} no llega al mínimo de Binance.", "aviso")
             return
+        eq0 = self.c.balance_usdt().get("balance", 0.0) if self.cfg.dca_margin_mode == "pct" else 0.0
         r = self.c.market(self.symbol, "BUY" if side > 0 else "SELL", qty)
         px = r["price"] or price
         self._set_open(side, r["qty"], px, atr)
+        self.pos["eq0"] = eq0
         p = self.pos
         extra = []
         if p["sl"]:
@@ -502,6 +505,8 @@ class LiveRunner:
         price = self.c.last_price(self.symbol)
         if self.cfg.dca_steps:
             margin = self.cfg.dca_steps[p["n_add"]]["margin"]
+            if self.cfg.dca_margin_mode == "pct":
+                margin = margin / 100 * p.get("eq0", 0.0)
         else:
             margin = p["base_margin"] * self.cfg.dca_size_pct / 100 * self.cfg.dca_mult ** p["n_add"]
         step = self.rules["step"]
@@ -520,11 +525,11 @@ class LiveRunner:
         px = r["price"] or price
         q0 = p["qty"]
         avg = (q0 * p["entry"] + r["qty"] * px) / (q0 + r["qty"])
-        keep = {k: p[k] for k in ("opened", "base_margin", "first_entry", "ext", "trail", "trail_d", "be_on", "sl")}
+        keep = {k: p.get(k) for k in ("opened", "base_margin", "first_entry", "ext", "trail", "trail_d", "be_on", "sl", "eq0")}
         n_add = p["n_add"] + 1
         self._set_open(side, q0 + r["qty"], avg, atr)
         np_ = self.pos
-        np_.update(opened=keep["opened"], base_margin=keep["base_margin"], first_entry=keep["first_entry"],
+        np_.update(opened=keep["opened"], base_margin=keep["base_margin"], first_entry=keep["first_entry"], eq0=keep["eq0"],
                    n_add=n_add, last_fill=px, ext=keep["ext"], trail=keep["trail"], trail_d=keep["trail_d"])
         if keep["be_on"]:
             np_.update(be_on=True, be_trig=None, sl=keep["sl"])
@@ -549,6 +554,16 @@ class LiveRunner:
         side = p["side"]
         if side == 0 or price is None:
             return
+        steps = self.cfg.dca_steps
+        if steps and self.cfg.dca_order == "limite":
+            # recompras «límite»: en la cuenta demo se compran en cuanto el precio llega a su distancia
+            while (p.get("n_add", 0) < len(steps) and not p.get("no_room") and p.get("first_entry")
+                   and side * (p["first_entry"] - price) >= p["first_entry"] * steps[p["n_add"]]["dist_pct"] / 100):
+                n0 = p.get("n_add", 0)
+                self.add_to_position()
+                p = self.pos
+                if p.get("n_add", 0) == n0:
+                    break
         if p["trail_d"]:
             if (price - p["ext"]) * side > 0:
                 p["ext"] = price

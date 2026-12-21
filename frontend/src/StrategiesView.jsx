@@ -163,10 +163,12 @@ function dcaPlan(cfg, side) {
   if (m0 == null) return null
   const rows = []
   let M = 0, Q = 0
+  const pctMode = cfg.dca_margin_mode === 'pct'
+  const cap = Number(cfg.capital) || 0
   const buys = [{ margin: m0, dist_pct: 0 }, ...(cfg.dca_steps ?? [])]
   buys.forEach((b, k) => {
     const price = 1 - side * (Number(b.dist_pct) || 0) / 100
-    const m = Number(b.margin) || 0
+    const m = k > 0 && pctMode ? cap * (Number(b.margin) || 0) / 100 : Number(b.margin) || 0
     M += m
     Q += m * lev / price
     const avg = M * lev / Q
@@ -190,9 +192,11 @@ function DcaEditor({ cfg, set }) {
   const m0 = entryMargin(cfg)
   const add = () => {
     const last = steps[steps.length - 1]
+    const pct = cfg.dca_margin_mode === 'pct'
+    const cap = (m) => (pct ? Math.min(100, m) : m)
     setSteps([...steps, last
-      ? { margin: Math.round(last.margin * 2 * 100) / 100, dist_pct: Math.min(95, Math.round((last.dist_pct + 5) * 100) / 100) }
-      : { margin: m0 ?? 10, dist_pct: 5 }])
+      ? { margin: cap(Math.round(last.margin * 2 * 100) / 100), dist_pct: Math.min(95, Math.round((last.dist_pct + 5) * 100) / 100) }
+      : { margin: pct ? 10 : m0 ?? 10, dist_pct: 5 }])
   }
   const fromLegacy = () => {
     const base = m0 ?? 10
@@ -206,11 +210,45 @@ function DcaEditor({ cfg, set }) {
   const side = cfg.direction === 'short' ? -1 : 1
   const plan = dcaPlan(cfg, side)
   const total = plan ? plan[plan.length - 1].total : null
+  const pctMode = cfg.dca_margin_mode === 'pct'
+  const order = cfg.dca_order ?? 'limite'
+  const last = plan?.[plan.length - 1]
+  const cover = last ? (last.liq > 0 ? Math.abs(1 - last.liq) * 100 : null) : null
+  const setMarginMode = (mode) => {
+    if (mode === (cfg.dca_margin_mode ?? 'usdt')) return
+    const cap = Number(cfg.capital) || 1
+    const conv = (m) => Math.round((mode === 'pct' ? Math.min(100, m / cap * 100) : m * cap / 100) * 100) / 100
+    set({ ...cfg, dca_margin_mode: mode, dca_steps: steps.map((st) => ({ ...st, margin: conv(Number(st.margin) || 0) })) })
+  }
   return (
     <div className="dca">
-      <p className="muted small">Cada fila es una recompra: cuántos <b>USDT de margen</b> pone y a qué <b>% por debajo del precio de la
+      <p className="muted small">Cada fila es una recompra: cuánto <b>margen</b> pone y a qué <b>% por debajo del precio de la
         primera entrada</b> se activa{cfg.direction === 'short' ? ' (en short: por encima)' : ''}. Van en orden: la 2 solo después de la 1.
         Con cada recompra, el SL, el TP y el break-even pasan a calcularse desde el <b>precio promedio</b>.</p>
+      {!legacy && (
+        <div className="form-grid">
+          <Field label="Tipo de orden de las recompras">
+            <select value={order} onChange={(e) => set({ ...cfg, dca_order: e.target.value })}>
+              <option value="limite">Orden límite (recomendado)</option>
+              <option value="cierre">A mercado al cierre de la vela</option>
+            </select>
+          </Field>
+          <Field label="Margen de cada recompra en">
+            <select value={cfg.dca_margin_mode ?? 'usdt'} onChange={(e) => setMarginMode(e.target.value)}>
+              <option value="usdt">USDT fijos</option>
+              <option value="pct">% del capital</option>
+            </select>
+          </Field>
+        </div>
+      )}
+      {!legacy && (
+        <p className="muted small">{order === 'limite'
+          ? <>Como en Binance: al abrir la operación quedan puestas las órdenes límite de compra a cada distancia. Se llenan <b>dentro de
+            la vela</b>, justo a su precio y con comisión maker, aunque el precio pase muy rápido (por ejemplo, en un desplome).</>
+          : <>La distancia se revisa al cierre de cada vela y se compra a mercado en la apertura de la siguiente. En una caída muy rápida
+            la recompra puede llegar tarde.</>}
+          {pctMode && <> El margen en % es del capital que tenías al abrir la operación.</>}</p>
+      )}
       {legacy && (
         <p className="warn small">Esta estrategia usa el modo anterior de recompras (multiplicador y distancia desde la última compra).
           <button className="btn small" onClick={fromLegacy}>Pasar a la tabla</button></p>
@@ -218,13 +256,13 @@ function DcaEditor({ cfg, set }) {
       {(steps.length > 0 || !legacy) && (
         <table className="tbl dca-tbl">
           <thead>
-            <tr><th>Compra</th><th>Margen (USDT)</th><th>Se activa a</th><th>Margen total</th>
+            <tr><th>Compra</th><th>Margen ({pctMode ? '% del capital' : 'USDT'})</th><th>Se activa a</th><th>Margen total</th>
               <th>Precio promedio</th><th>Liquidación (×{num(Number(cfg.leverage) || 1, 2)})</th><th></th></tr>
           </thead>
           <tbody>
             <tr className="muted">
               <td>Entrada</td>
-              <td>{m0 == null ? 'cantidad fija' : usd(m0)}</td>
+              <td>{m0 == null ? 'cantidad fija' : pctMode && cfg.size_mode === 'pct' ? `${num(Number(cfg.size_value) || 0, 2)} % (${usd(m0)})` : usd(m0)}</td>
               <td>0 % (precio de entrada)</td>
               <td>{plan ? usd(plan[0].total) : '—'}</td>
               <td>{plan ? pctOf(plan[0].avg) : '—'}</td>
@@ -251,6 +289,12 @@ function DcaEditor({ cfg, set }) {
       {!legacy && <button className="btn small" disabled={steps.length >= 20} onClick={add}>＋ Recompra</button>}
       {plan && steps.length > 0 && (
         <div className="small dca-notes">
+          <p className={`dca-cover ${cover != null && cover < 80 ? 'warn' : ''}`}>
+            {cover == null
+              ? <>Con todas las recompras <b>no se liquida</b> aunque el precio caiga casi a cero.</>
+              : <>Con todas las recompras hechas, aguanta {side > 0 ? 'una caída' : 'una subida'} de hasta <b>{num(cover, 1)} %</b> desde la
+                primera entrada antes de liquidarse.{cover < 80 && <> En los datos de DOGE hubo caídas de más del 60 % en minutos (10 de octubre de 2025).</>}</>}
+          </p>
           {plan.some((r) => r.liqBeforeNext) && (
             <p className="warn">⚠ En rojo: con ese apalancamiento la posición <b>se liquida antes de llegar a la recompra siguiente</b>.
               Baja el apalancamiento, acerca la recompra o ponle más margen a las anteriores.</p>
@@ -318,7 +362,7 @@ function Editor({ cfg, set, cat }) {
 
       <h4>Recompras (DCA)</h4>
       <DcaEditor cfg={cfg} set={set} />
-      {(cfg.dca_steps?.length > 0 || (cfg.dca_max ?? 0) > 0) && (
+      {((cfg.dca_steps?.length > 0 && (cfg.dca_order ?? 'limite') === 'cierre') || (!(cfg.dca_steps?.length) && (cfg.dca_max ?? 0) > 0)) && (
         <>
           <p className="muted small">Regla extra para recomprar (opcional). Si la dejas vacía, la recompra se hace solo al llegar a su
             distancia. Si pones condiciones (por ejemplo «RSI es menor que 15»), además de la distancia se tiene que cumplir la regla.</p>
@@ -424,6 +468,10 @@ function Summary({ r }) {
         {(s.rebuys > 0 || s.rebuys_skipped > 0) && (
           <Stat label="Recompras" value={`${num(s.rebuys, 0)} en ${num(s.trades_with_rebuys, 0)} operaciones`}
             sub={`máximo ${s.max_rebuys} en una operación · margen máximo usado ${usd(s.max_margin)} USDT`} />
+        )}
+        {s.dca_cover_pct != null && (
+          <Stat label="Las recompras aguantan" value={s.dca_cover_pct >= 99.99 ? 'sin liquidación' : `−${num(s.dca_cover_pct, 1)} %`}
+            cls={s.dca_cover_pct < 80 ? 'neg' : ''} sub="caída desde la primera entrada, con todas las recompras hechas" />
         )}
         <Stat label="Operación promedio" value={`${usd(a.avg_trade)} USDT`} cls={signCls(a.avg_trade)} />
         <Stat label="Ganancia prom. / pérdida prom." value={`${usd(a.avg_win)} / ${usd(a.avg_loss)}`} sub={a.win_loss_ratio == null ? null : `relación ${num(a.win_loss_ratio, 2)}`} />

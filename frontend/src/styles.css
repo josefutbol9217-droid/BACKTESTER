@@ -187,3 +187,4 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .dca-tbl input[type=number] { width: 90px; }
 .dca-tbl td.neg { font-weight: 600; }
 .dca-notes p { margin: 6px 0; }
+.dca-cover { font-size: 14px; padding: 6px 10px; border-radius: 6px; background: var(--panel2, rgba(255,255,255,0.04)); }

@@ -66,7 +66,9 @@ S_ADDS = 40     # recompras totales
 S_ADDSKIP = 41  # recompras que no se pudieron hacer (por debajo del mínimo de Binance)
 S_ADDCUT = 42   # recompras hechas con menos margen del pedido (no alcanzaba el capital libre)
 S_NOROOM = 43   # en esta operación ya no queda capital para recomprar
-S_SIZE = 44
+S_ATR0 = 44     # ATR al abrir (para recalcular SL/TP con las recompras límite)
+S_EQ0 = 45      # capital al abrir la operación (base de las recompras en % del capital)
+S_SIZE = 46
 
 # --- parámetros -------------------------------------------------------------------------------
 P_MAKER = 0
@@ -102,7 +104,9 @@ P_DCAMODE = 29  # 0: recompras por multiplicador (P_DCAS/P_DCAM/P_DCAD); 1: tabl
 DCA_STEPS = 20  # recompras como máximo en la tabla
 P_STEPM = 30    # margen (USDT) de cada recompra de la tabla: P_STEPM .. P_STEPM+19
 P_STEPD = 50    # distancia (fracción) desde la entrada inicial de cada recompra: P_STEPD .. P_STEPD+19
-P_SIZE = 70
+P_DCAORD = 70   # recompras de la tabla: 0 al cierre de la vela (a mercado); 1 órdenes límite puestas
+P_DCAPCT = 71   # 1: el margen de la tabla es una fracción del capital al abrir (en vez de USDT)
+P_SIZE = 72
 
 # --- operaciones ------------------------------------------------------------------------------
 T_SIDE = 0
@@ -310,6 +314,8 @@ def _open(st, prm, side, raw_price, t, i, atr):
     if q <= 0 or q * px < prm[P_MINNOT] or margin + q * px * prm[P_TAKER] > cash * (1.0 + 1e-9):
         st[S_SKIP] += 1
         return
+    st[S_EQ0] = cash
+    st[S_ATR0] = atr
     fee = q * px * prm[P_TAKER]
     st[S_CASH] -= fee
     st[S_FEES] += fee
@@ -374,13 +380,17 @@ def _set_liq(st, prm):
 
 
 @njit(cache=_CACHE)
-def _add(st, prm, raw_price, atr):
-    """Recompra: suma a la posición abierta; el precio de entrada pasa a ser el promedio."""
+def _add(st, prm, raw_price, atr, is_limit):
+    """Recompra: suma a la posición abierta; el precio de entrada pasa a ser el promedio.
+    Con `is_limit` es una orden límite que ya estaba puesta: se llena a su precio, con comisión maker."""
     side = st[S_SIDE]
-    px = raw_price * (1.0 + side * prm[P_SLIP])
+    px = raw_price if is_limit else raw_price * (1.0 + side * prm[P_SLIP])
+    fee_rate = prm[P_MAKER] if is_limit else prm[P_TAKER]
     lev = prm[P_LEV]
     if prm[P_DCAMODE] == 1:
         margin = prm[P_STEPM + int(st[S_NADD])]
+        if prm[P_DCAPCT] != 0:
+            margin *= st[S_EQ0]
     else:
         margin = st[S_BASEM] * prm[P_DCAS] * prm[P_DCAM] ** st[S_NADD]
     q = margin * lev / px
@@ -389,8 +399,9 @@ def _add(st, prm, raw_price, atr):
         q = np.floor(q / step + 1e-9) * step
     margin = q * px / lev
     # si no alcanza el capital libre, se recompra con lo que queda (dejando para la comisión)
-    free = equity(st, raw_price) - st[S_MARGIN]
-    room = free / (1.0 + lev * prm[P_TAKER]) * 0.999
+    # margen aislado: la pérdida abierta la absorbe el margen de la posición, no el saldo disponible
+    free = st[S_CASH] - st[S_MARGIN]
+    room = free / (1.0 + lev * fee_rate) * 0.999
     if margin > room:
         q = room * lev / px
         if step > 0:
@@ -403,7 +414,7 @@ def _add(st, prm, raw_price, atr):
         st[S_PADD] = 0
         st[S_NOROOM] = 1  # sin capital: no se sigue intentando en esta operación
         return
-    fee = q * px * prm[P_TAKER]
+    fee = q * px * fee_rate
     st[S_CASH] -= fee
     st[S_FEES] += fee
     st[S_TFEES] += fee
@@ -483,9 +494,46 @@ def _exit_tp(st, prm, px, t, i, trades):
 
 
 @njit(cache=_CACHE)
+def _limit_level(st, prm):
+    """Precio de la próxima recompra límite de la tabla (nan = no hay)."""
+    if prm[P_DCAORD] == 0 or prm[P_DCAMODE] != 1 or st[S_SIDE] == 0 or st[S_NOROOM] != 0:
+        return np.nan
+    n = int(st[S_NADD])
+    if n >= prm[P_DCAN]:
+        return np.nan
+    return st[S_EP0] * (1.0 - st[S_SIDE] * prm[P_STEPD + n])
+
+
+@njit(cache=_CACHE)
+def _fill_limits(st, prm, a, b):
+    """Llena las recompras límite que alcanza el precio yendo de a hasta b (en contra de la posición),
+    siempre que el stop o la liquidación no lleguen antes. Devuelve el precio de la última compra (o a)."""
+    side = st[S_SIDE]
+    last = a
+    while True:
+        lvl = _limit_level(st, prm)
+        if lvl != lvl or side * (lvl - b) < prm[P_CROSS]:
+            return last
+        stop, rs = _stop(st)
+        if stop == stop and side * (stop - lvl) >= 0:
+            return last  # el stop está antes que la recompra
+        lp = st[S_LIQ]
+        if lp > 0 and side * (lp - lvl) >= 0:
+            return last  # la liquidación llega antes que la recompra
+        fill = lvl if side * (last - lvl) > 0 else last  # si el precio ya saltó más allá, se llena ahí
+        n0 = st[S_NADD]
+        _touch(st, fill)
+        _add(st, prm, fill, st[S_ATR0], True)
+        if st[S_NADD] == n0:
+            return last
+        last = fill
+
+
+@njit(cache=_CACHE)
 def _point(st, prm, p, is1s, t, i, trades):
     """Salto a un precio (apertura de la vela fina): si ya pasó el stop o el TP, se ejecuta ahí."""
     side = st[S_SIDE]
+    _fill_limits(st, prm, p, p)
     stop, reason = _stop(st)
     tp = st[S_TP]
     if stop == stop and side * (p - stop) <= 0:
@@ -503,7 +551,12 @@ def _segment(st, prm, a, b, is1s, t, i, trades):
     """Tramo monótono de a hasta b."""
     side = st[S_SIDE]
     if side * (b - a) < 0:  # en contra de la posición
+        a2 = _fill_limits(st, prm, a, b)
         stop, reason = _stop(st)
+        if stop == stop and side * (a2 - stop) <= 0:
+            # con la recompra el stop (desde el nuevo promedio) quedó por encima del precio: sale ahí
+            _exit_stop(st, prm, a2, reason, is1s, t, i, trades)
+            return True
         if stop == stop and side * (b - stop) <= 0:
             _exit_stop(st, prm, stop, reason, is1s, t, i, trades)
             return True
@@ -622,7 +675,7 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
         if st[S_PADD] != 0:
             st[S_PADD] = 0
             if in_win and st[S_SIDE] != 0:
-                _add(st, prm, to[i], atrv[i - 1] if i > 0 else np.nan)
+                _add(st, prm, to[i], atrv[i - 1] if i > 0 else np.nan, False)
         st[S_EQLOW] = equity(st, to[i])
         if st[S_SIDE] != 0:
             a0 = fi0[i]
@@ -677,7 +730,8 @@ def run_bars(tt, to, th, tl, tc, sig, atrv, fi0, fi1, ft, fo, fh, fl, fc, f1s,
             if tgt != side:
                 st[S_PEND] = 1
                 st[S_PTGT] = tgt
-            elif side != 0 and st[S_NADD] < prm[P_DCAN] and st[S_NOROOM] == 0:
+            elif side != 0 and st[S_NADD] < prm[P_DCAN] and st[S_NOROOM] == 0 and not (
+                    prm[P_DCAMODE] == 1 and prm[P_DCAORD] != 0):
                 addbit = 16 if side > 0 else 32
                 if prm[P_DCAMODE] == 1:
                     # tabla: la recompra n se activa con el precio a su distancia de la ENTRADA INICIAL

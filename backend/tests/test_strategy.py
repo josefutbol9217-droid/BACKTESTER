@@ -313,7 +313,7 @@ def test_rebuy_table_usdt_and_distance_from_first_entry():
     rules = {"long_entry": price_rule("mayor", 0.119), "long_exit": price_rule("cruza_arriba", 0.112),
              "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}
     steps = [{"margin": 20, "dist_pct": 4}, {"margin": 40, "dist_pct": 10}, {"margin": 80, "dist_pct": 30}]
-    cfg = simple_cfg(rules=rules, size_mode="usdt", size_value=10, dca_steps=steps)
+    cfg = simple_cfg(rules=rules, size_mode="usdt", size_value=10, dca_steps=steps, dca_order="cierre")
     t = list(trade_rows(run_strategy(None, cfg, bars=bars_from(c))["_trades"]))[0]
     # entrada a 0.12 (apertura tras el cierre 0.12 > 0.119)
     # recompra 1 (−4 % = 0.1152): cierre 0.115 → compra en la apertura siguiente a 0.115
@@ -324,6 +324,49 @@ def test_rebuy_table_usdt_and_distance_from_first_entry():
     assert t["first_entry_price"] == pytest.approx(0.12)
     with pytest.raises(ValueError, match="mayor que la de la recompra anterior"):
         simple_cfg(rules=rules, dca_steps=[{"margin": 10, "dist_pct": 5}, {"margin": 10, "dist_pct": 3}])
+
+
+def test_rebuy_limit_orders_fill_inside_the_bar_and_pct_of_capital():
+    """Recompras como órdenes límite: se llenan dentro de la vela a su precio exacto (comisión maker), aunque
+    la vela cierre por encima; con margen en % del capital al abrir."""
+    c = np.concatenate([np.full(10, 0.11), [0.12], [0.119, 0.118, 0.118, 0.118], np.full(5, 0.118)])
+    lo = np.minimum(np.concatenate([[c[0]], c[:-1]]), c)
+    lo[12] = 0.113  # mecha: −5,8 % desde 0.12, cierra en 0.118
+    rules = {"long_entry": price_rule("mayor", 0.119), "long_exit": {"logic": "y", "conds": []},
+             "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}
+    steps = [{"margin": 20, "dist_pct": 4}, {"margin": 30, "dist_pct": 10}]
+    cfg = simple_cfg(rules=rules, size_mode="pct", size_value=10, dca_steps=steps, dca_margin_mode="pct",
+                     fee_maker_pct=0.02, fee_taker_pct=0.05)
+    r = run_strategy(None, cfg, bars=bars_from(c, lo=lo))
+    t = list(trade_rows(r["_trades"]))[0]
+    q0 = math.floor(100 / 0.12)
+    q1 = math.floor(200 / 0.1152)  # 20 % de 1000 USDT, a 0.12 × 0.96 = 0.1152 (sin deslizamiento)
+    assert t["adds"] == 1 and t["qty"] == q0 + q1
+    assert t["entry_price"] == pytest.approx((q0 * 0.12 + q1 * 0.1152) / (q0 + q1))
+    assert r["summary"]["dca_cover_pct"] > 50
+    # al cierre (modo anterior) la mecha no alcanza: el cierre nunca baja de 0.1152
+    t2 = list(trade_rows(run_strategy(None, simple_cfg(**{**cfg.__dict__, "dca_order": "cierre"}),
+                                      bars=bars_from(c, lo=lo))["_trades"]))[0]
+    assert t2["adds"] == 0
+
+
+def test_rebuy_limit_before_stop_and_warning():
+    """La recompra límite llega antes que el stop: el stop se recalcula desde el promedio. Y un stop más
+    cerca que la primera recompra avisa."""
+    c = np.concatenate([np.full(10, 0.11), [0.12], [0.114, 0.112, 0.1], np.full(3, 0.1)])
+    rules = {"long_entry": price_rule("mayor", 0.119), "long_exit": {"logic": "y", "conds": []},
+             "short_entry": {"logic": "y", "conds": []}, "short_exit": {"logic": "y", "conds": []}}
+    cfg = simple_cfg(rules=rules, size_mode="usdt", size_value=100, dca_steps=[{"margin": 100, "dist_pct": 5}],
+                     sl_mode="pct", sl_value=10)
+    r = run_strategy(None, cfg, bars=bars_from(c))
+    t = list(trade_rows(r["_trades"]))[0]
+    assert t["adds"] == 1 and t["reason"] == "stop loss"
+    assert t["exit_price"] == pytest.approx(t["entry_price"] * 0.9, rel=1e-6)
+    cfg2 = simple_cfg(rules=rules, size_mode="usdt", size_value=100, dca_steps=[{"margin": 100, "dist_pct": 5}],
+                      sl_mode="pct", sl_value=4)
+    r2 = run_strategy(None, cfg2, bars=bars_from(c))
+    assert list(trade_rows(r2["_trades"]))[0]["adds"] == 0
+    assert any("antes que la primera recompra" in w for w in r2["warnings"])
 
 
 def test_liquidation_isolated_with_mark(tmp_path):

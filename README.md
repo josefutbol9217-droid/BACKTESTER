@@ -102,6 +102,15 @@ liquidaría antes de llegar a la recompra siguiente. La regla «Recompra long/sh
 solo por distancia. SL, TP y break-even se recalculan desde el precio promedio. Funciona igual en la cuenta demo y
 cada margen y distancia se puede optimizar.
 
+- **Tipo de orden.** *Orden límite* (por defecto): al abrir la operación quedan puestas las órdenes de compra a
+  cada distancia y se llenan dentro de la vela, a su precio y con comisión maker, aunque el precio pase muy
+  rápido. *A mercado al cierre*: la distancia se revisa al cierre y se compra en la apertura siguiente (solo en
+  este modo se usa la regla «Recompra long/short»).
+- **Margen en USDT o en % del capital** que había al abrir la operación (así las recompras crecen con las
+  ganancias, igual que la entrada en %).
+- La tabla y el resultado muestran **hasta qué caída aguanta** la posición con todas las recompras hechas.
+- Margen aislado: la pérdida abierta de la posición no resta del saldo libre para recomprar.
+
 ### Grid en el gráfico
 
 Al crear o editar un bot de grid, «Ver el grid en el gráfico» dibuja el recuadro del rango (entre las fechas del

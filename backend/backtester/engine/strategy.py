@@ -151,6 +151,9 @@ class StrategyConfig:
     # tabla de recompras (reemplaza a lo de arriba cuando tiene filas): cada fila es una recompra con su
     # margen en USDT y su distancia en % desde el precio de la ENTRADA INICIAL
     dca_steps: list = field(default_factory=list)
+    dca_order: str = "limite"       # «limite»: órdenes límite puestas que se llenan dentro de la vela;
+    #                                 «cierre»: se revisa al cierre y se compra a mercado en la apertura siguiente
+    dca_margin_mode: str = "usdt"   # margen de la tabla en «usdt» o en «pct» (% del capital al abrir la operación)
     atr_length: int = 14
     tp_limit: bool = True  # TP como orden límite (maker, sin deslizamiento)
     tp_fill: str = "cruce"  # el TP límite se llena si el precio lo pasa por 1 tick («cruce») o con tocarlo
@@ -228,6 +231,11 @@ class StrategyConfig:
         num("dca_size_pct", 0.0001, 100000)
         num("dca_mult", 0.01, 100)
         num("dca_min_dist_pct", 0, 99)
+        if self.dca_order not in ("limite", "cierre"):
+            raise ValueError("Tipo de orden de recompra inválido")
+        if self.dca_margin_mode not in ("usdt", "pct"):
+            raise ValueError("Modo de margen de recompra inválido")
+        pct = self.dca_margin_mode == "pct"
         steps = []
         if not isinstance(self.dca_steps, list):
             raise ValueError("La tabla de recompras es inválida")
@@ -239,9 +247,11 @@ class StrategyConfig:
                 m = float(st_.get("margin"))
                 d = float(st_.get("dist_pct"))
             except (AttributeError, TypeError, ValueError):
-                raise ValueError(f"Recompra {k + 1}: pon el margen en USDT y la distancia en %") from None
+                raise ValueError(f"Recompra {k + 1}: pon el margen y la distancia en %") from None
             if not (math.isfinite(m) and m > 0):
-                raise ValueError(f"Recompra {k + 1}: el margen debe ser mayor que 0 USDT")
+                raise ValueError(f"Recompra {k + 1}: el margen debe ser mayor que 0")
+            if pct and m > 100:
+                raise ValueError(f"Recompra {k + 1}: el margen en % del capital debe ser como mucho 100 %")
             if not (math.isfinite(d) and 0 < d < 100):
                 raise ValueError(f"Recompra {k + 1}: la distancia debe estar entre 0 y 100 %")
             if d <= prev:
@@ -532,6 +542,31 @@ def load_bars(repo: Repo, cfg: StrategyConfig, start_ms: int, end_ms: int) -> di
     return out
 
 
+def dca_cover(cfg: StrategyConfig) -> float | None:
+    """Caída (en % desde la entrada inicial) que aguanta un long sin liquidarse con todas las recompras de
+    la tabla hechas a su precio. None si no hay tabla."""
+    if not cfg.dca_steps or cfg.size_mode == "doge":
+        return None
+    lev, mmr = cfg.leverage, cfg.mmr_pct / 100
+    if cfg.dca_margin_mode == "pct":
+        cap = 1.0
+        m0 = (cfg.size_value / 100 if cfg.size_mode == "pct" else cfg.size_value / cfg.capital) * cap
+        ms = [s["margin"] / 100 for s in cfg.dca_steps]
+    else:
+        m0 = cfg.size_value * cfg.capital / 100 if cfg.size_mode == "pct" else cfg.size_value
+        ms = [s["margin"] for s in cfg.dca_steps]
+    q = m0 * lev
+    val = m0 * lev
+    mar = m0
+    for m, s in zip(ms, cfg.dca_steps):
+        p = 1 - s["dist_pct"] / 100
+        q += m * lev / p
+        val += m * lev
+        mar += m
+    lp = (val - mar) / (q * (1 - mmr))
+    return max(0.0, (1 - lp) * 100)
+
+
 # --- simulación -------------------------------------------------------------------------------------
 def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
     prm = np.zeros(K.P_SIZE)
@@ -551,9 +586,11 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
         prm[pv] = v / 100 if mode == 1 else v
     if cfg.dca_steps:
         prm[K.P_DCAMODE] = 1
+        prm[K.P_DCAORD] = 1.0 if cfg.dca_order == "limite" else 0.0
+        prm[K.P_DCAPCT] = 1.0 if cfg.dca_margin_mode == "pct" else 0.0
         prm[K.P_DCAN] = len(cfg.dca_steps)
         for k, st_ in enumerate(cfg.dca_steps):
-            prm[K.P_STEPM + k] = st_["margin"]
+            prm[K.P_STEPM + k] = st_["margin"] / 100 if cfg.dca_margin_mode == "pct" else st_["margin"]
             prm[K.P_STEPD + k] = st_["dist_pct"] / 100
     else:
         prm[K.P_DCAN] = cfg.dca_max
@@ -861,6 +898,13 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
     warnings = []
     if cfg.dca_max > 0 and not cfg.dca_steps and not (cfg.rules["long_add"]["conds"] or cfg.rules["short_add"]["conds"]):
         warnings.append("Activaste recompras pero no pusiste ninguna regla de recompra: no se hizo ninguna.")
+    if cfg.dca_steps and cfg.sl_mode == "pct" and cfg.sl_value <= cfg.dca_steps[0]["dist_pct"]:
+        warnings.append(f"El stop loss ({cfg.sl_value:g} %) está antes que la primera recompra "
+                        f"({cfg.dca_steps[0]['dist_pct']:g} %): la operación se cierra antes de recomprar. Pon el "
+                        f"stop más lejos que la última recompra o quítalo.")
+    cover = dca_cover(cfg)
+    if cover is not None:
+        summary["dca_cover_pct"] = round(cover, 2)
     if warm_have < 50:
         warnings.append("Hay pocas velas antes de la fecha de inicio: los indicadores de las primeras velas pueden "
                         "diferir un poco de TradingView. Descarga datos de unos días antes del inicio.")
