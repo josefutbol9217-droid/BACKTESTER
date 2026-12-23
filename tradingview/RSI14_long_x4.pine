@@ -7,7 +7,7 @@ strategy("RSI 14 <10 / >80 · SL 4 % · ×4", overlay = true,
      margin_long = 25, margin_short = 25,                                       // margen 25 % = ×4
      commission_type = strategy.commission.percent, commission_value = 0.05,   // comisión taker de Binance
      slippage = 1, pyramiding = 0,
-     process_orders_on_close = false, calc_on_order_fills = true)
+     process_orders_on_close = false)
 
 // ---------- Parámetros (se pueden cambiar en Configuración del script) ----------
 rsiLen   = input.int(14,    "Periodo del RSI", minval = 1)
@@ -26,9 +26,12 @@ senalOut = comprado and r > nivelOut
 
 if senalIn
     strategy.entry("Long", strategy.long, comment = "Compra RSI " + str.tostring(r, "#.#"))
+    // stop ya puesto para la vela de entrada (calculado con el cierre de la vela de la señal)
+    strategy.exit("SL", "Long", stop = close * (1 - slPct / 100), comment = "Stop loss")
     alert("DOGE · ENTRADA LONG · RSI " + str.tostring(r, "#.##") + " · precio " + str.tostring(close) +
           " · stop " + str.tostring(close * (1 - slPct / 100)), alert.freq_once_per_bar_close)
 
+// desde la vela siguiente, el stop se ajusta al precio real de entrada
 if comprado
     strategy.exit("SL", "Long", stop = strategy.position_avg_price * (1 - slPct / 100), comment = "Stop loss")
 
