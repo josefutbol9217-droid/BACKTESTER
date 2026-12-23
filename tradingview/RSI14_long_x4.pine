@@ -1,0 +1,43 @@
+//@version=6
+// Estrategia del Backtester: RSI 14 < 10 compra, RSI 14 > 80 vende, stop loss 4 %, ×4, 100 % del capital.
+// Úsala en BINANCE:DOGEUSDT.P (futuros perpetuos) en 1 minuto.
+strategy("RSI 14 <10 / >80 · SL 4 % · ×4", overlay = true,
+     initial_capital = 100, currency = currency.USDT,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 400,   // 100 % del capital × 4 de apalancamiento
+     margin_long = 25, margin_short = 25,                                       // margen 25 % = ×4
+     commission_type = strategy.commission.percent, commission_value = 0.05,   // comisión taker de Binance
+     slippage = 1, pyramiding = 0,
+     process_orders_on_close = false, calc_on_order_fills = true)
+
+// ---------- Parámetros (se pueden cambiar en Configuración del script) ----------
+rsiLen   = input.int(14,    "Periodo del RSI", minval = 1)
+src      = input.source(close, "Fuente del RSI")
+nivelIn  = input.float(10,  "Entrada long: RSI menor que")
+nivelOut = input.float(80,  "Salida long: RSI mayor que")
+slPct    = input.float(4,   "Stop loss (%)", minval = 0.1, step = 0.1)
+desde    = input.time(timestamp("2020-05-01T00:00:00"), "Operar desde")
+
+// ---------- Señales (se revisan al cierre de la vela, la orden se ejecuta en la apertura siguiente) ----------
+r        = ta.rsi(src, rsiLen)
+plano    = strategy.position_size == 0
+comprado = strategy.position_size > 0
+senalIn  = plano and r < nivelIn and time >= desde
+senalOut = comprado and r > nivelOut
+
+if senalIn
+    strategy.entry("Long", strategy.long, comment = "Compra RSI " + str.tostring(r, "#.#"))
+    alert("DOGE · ENTRADA LONG · RSI " + str.tostring(r, "#.##") + " · precio " + str.tostring(close) +
+          " · stop " + str.tostring(close * (1 - slPct / 100)), alert.freq_once_per_bar_close)
+
+if comprado
+    strategy.exit("SL", "Long", stop = strategy.position_avg_price * (1 - slPct / 100), comment = "Stop loss")
+
+if senalOut
+    strategy.close("Long", comment = "Venta RSI " + str.tostring(r, "#.#"))
+    alert("DOGE · SALIDA LONG · RSI " + str.tostring(r, "#.##") + " · precio " + str.tostring(close), alert.freq_once_per_bar_close)
+
+// ---------- Dibujo en el gráfico ----------
+plotshape(senalIn,  "Señal de compra", shape.triangleup,   location.belowbar, color.new(color.lime, 0), size = size.small, text = "Compra", textcolor = color.lime)
+plotshape(senalOut, "Señal de venta",  shape.triangledown, location.abovebar, color.new(color.red, 0),  size = size.small, text = "Venta",  textcolor = color.red)
+plot(comprado ? strategy.position_avg_price : na, "Precio de entrada", color.new(color.aqua, 0), 1, plot.style_linebr)
+plot(comprado ? strategy.position_avg_price * (1 - slPct / 100) : na, "Stop loss", color.new(color.red, 0), 1, plot.style_linebr)
