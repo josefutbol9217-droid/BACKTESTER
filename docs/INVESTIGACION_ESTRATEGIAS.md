@@ -1,0 +1,141 @@
+# Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
+
+Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
+Última actualización: 23 de diciembre de 2026.
+
+## 1. Objetivo y reglas del juego
+
+- **Meta:** una estrategia que opere a diario o semanal, siempre a favor de la tendencia, y dé un porcentaje
+  estable sobre el capital invertido.
+- **Solo futuros** (nada de spot). Margen **aislado**, apalancamiento **entero** (Binance no acepta decimales).
+- **Seguridad:** el programa nunca necesita la cuenta real. Las pruebas en vivo son en la **cuenta demo**
+  (demo-fapi.binance.com). Dinero real solo cuando se decida, con claves sin permiso de retiro, IP restringida,
+  límites por estrategia, pérdida máxima diaria y botón de parada.
+- No se usa margen cruzado.
+
+## 2. Datos y cómo se valida una estrategia
+
+- Velas de 1 minuto de DOGEUSDT perpetuo desde julio de 2020 + funding (data.binance.vision).
+- Comisiones reales: maker 0,02 %, taker 0,05 %, deslizamiento 0,02 %, funding cobrado/pagado.
+- Las señales se calculan al cierre de la vela y se ejecutan en la apertura siguiente (sin mirar el futuro).
+- **Cómo se valida algo:**
+  1. **Búsqueda / comprobación:** se optimiza en el periodo viejo (≈70 %) y se comprueba en el nuevo (≈30 %).
+     Si pierde en la comprobación, se descarta.
+  2. **Valores vecinos:** si solo gana con un número exacto (RSI 17 sí, 16 y 18 no), es casualidad.
+  3. **Sin las mejores operaciones:** si al quitar las 1–3 mejores operaciones pasa a perder, depende de la suerte.
+  4. **Peor caída (drawdown)** y si se habría liquidado.
+
+## 3. Lo que FUNCIONA
+
+### 3.1 Tendencia del diario: divergencia + cruce de la EMA del RSI (el patrón principal)
+
+Regla (indicador «Divergencias del RSI (tendencia)» del programa, desde la v0.8.0):
+
+1. **Divergencia** en el diario. Alcista: el precio hace un mínimo más bajo y el RSI un mínimo más alto.
+   Bajista: el precio hace un máximo más alto y el RSI uno más bajo. Picos de 5 velas a cada lado, hasta 60 velas
+   entre picos, unidos por una línea que el RSI no atraviesa.
+2. **Confirmación:** el RSI cruza su **EMA 200** en la misma dirección (como mucho 60 velas después).
+3. La tendencia se mantiene hasta la señal contraria.
+
+| Prueba (diario, desde 2021) | Resultado |
+|---|---|
+| RSI 28 + EMA 200 | 13 cambios de tendencia, **9 de 12 aciertos**, capital ×14 sin apalancamiento (comprar y mantener: ×0,85) |
+| RSI 21 / 24 / 28 con EMA 100 / 150 / 200 / 250 | Todas entre **×12 y ×24**, 9–12 aciertos de 12–15 → no es casualidad |
+| Solo desde 2024 (RSI 21–28) | ×30 a ×33, 9–10 aciertos de 11–12 |
+| Solo el cruce RSI/EMA, **sin** divergencia | Pierde (×0,33 con RSI 28) → la divergencia es lo que hace funcionar el patrón |
+| Mismo patrón en **4 horas** | No sirve: acierta la mitad, demasiadas señales falsas |
+
+Cambios de tendencia detectados (RSI 28, EMA 200): bajista 12-may-2021 · alcista 05-oct-2021 · bajista 03-abr-2024 ·
+alcista 23-ago-2024 · bajista 17-dic-2024 · alcista 22-abr-2025 · bajista 30-may-2025 · alcista 07-sep-2025 ·
+bajista 22-sep-2025 · alcista 02-ene-2026 · bajista 26-may-2026 · alcista 11-ago-2026 · bajista 08-oct-2026.
+
+**Cuidado:** son pocos casos (13 en 5 años). Algunas tendencias aguantaron caídas en contra del 40–80 % antes de
+acertar (el long de octubre 2021 duró hasta abril 2024 con −80 %). Sirve para saber **la dirección**, no para entrar
+con todo apalancado.
+
+**Período del RSI según la moneda** (observación en TradingView, falta comprobar con datos): DOGE funciona con
+**28**, BTC con **42**. Cada moneda necesita su propio periodo.
+
+### 3.2 Bots de grid guiados por la tendencia del diario
+
+Cada tramo de tendencia: un bot nuevo de 100 USDT, rango centrado en el precio de arranque, 40 niveles,
+**con posición inicial**, cerrado al cambiar la tendencia (13 tramos, mayo 2021 → nov 2026).
+
+| Bot | Total (13 tramos × 100 USDT) |
+|---|---|
+| **A favor de la tendencia, ±50 %, ×2, sin stop** | **+273 USDT**, 11 de 13 tramos ganadores, ninguno liquidado |
+| A favor, ±30 %, ×2, sin stop | +247 |
+| A favor, ±30 %, ×3, con stop | +146 |
+| A favor, ±30 %, ×2, con stop | +97 |
+| A favor **sin posición inicial** | ≈ 0 (−6 / −9) |
+| Neutral siempre | −78 (×2) / −118 (×3) |
+| En contra de la tendencia | −256 (×2) / −384 (×3) |
+
+- Grid short en tendencia bajista: ganó los 7 tramos. Grid long en alcista: 4 de 6 ganadores.
+- Desde diciembre 2024: +129 USDT en 9 tramos.
+- **La posición inicial es imprescindible** en este uso (sin ella, un grid short en plena caída casi no opera).
+- Riesgo: el tramo alcista 2021–2024 tuvo −80 % en contra; con ×3 o rango estrecho se habría liquidado.
+
+### 3.3 Operar la tendencia del diario directamente (swing)
+
+Long al cambiar a alcista, short al cambiar a bajista, todo el capital:
+
+| | 2021–2024 | 2025–2026 | Total | Peor caída |
+|---|---|---|---|---|
+| ×1 sin stop | +268 % | +183 % | **+918 %** (13 op.) | 90 % |
+| ×1 stop 30 % | +213 % | +136 % | +623 % | 84 % |
+| ×2 o ×3 | se liquida en 2021–2022 | | | |
+
+Gana en los dos periodos, pero solo sin apalancamiento. El problema es la salida (se espera a la señal contraria).
+
+### 3.4 RSI de 1 minuto para comprar pánicos (solo long)
+
+| Versión | Resultado |
+|---|---|
+| RSI 14 <10 / >80, SL 5 %, 1 USDT ×10, capital 20 | +28 USDT 2020–2026, ~49 operaciones/año (1 por semana), todos los años positivos; +7 sin las 3 mejores |
+| RSI 19 <10 / >80, SL 5 %, igual | +30,9 USDT, 99 operaciones |
+| Cascada 1m → 3m (si no hay señal en 1m, mirar 3m) | Algo mejor: +20,5 / +11,2 vs +17,6 / +10,7 (búsqueda / comprobación), 13 % más operaciones |
+| RSI 14 <10 / >80, SL 4 %, 100 % del capital ×4 (optimizada en la app) | +6177 % (2020–2026) pero **drawdown 84,7 %**, pérdida promedio mayor que la ganancia promedio |
+
+Depende de pocos picos (el 10-oct-2025 dio +11,92 de los +28). Gana porque compra los pánicos.
+
+## 4. Lo que NO funciona (no volver a probar igual)
+
+| Idea | Por qué no |
+|---|---|
+| Indicadores con entradas diarias (RSI <30, estocástico, Bollinger, MACD, cruce EMA 9/21, VWAP) en 1m/5m/15m | Ninguno gana en los dos periodos. Con 1 USDT ×10 cada operación a mercado cuesta ≈1,4 % del margen |
+| Inversa en short (RSI >90 entra, <20 sale) | Pierde: DOGE sube en picos violentos y el short entra en medio de la subida |
+| Entrada con orden límite (−0,3 % / −1 %) | Se llenan las malas señales; las buenas rebotan antes |
+| Filtrar la RSI de 1m con la tendencia del diario | **Empeora** (+8,9 vs +23,0): los pánicos que compra la RSI de 1m ocurren justamente en tendencias bajistas |
+| Short a favor de la tendencia bajista con RSI 1m >90 | ≈ 0 / pierde |
+| Grid neutral fijo | Pierde: DOGE se mueve en tendencias largas |
+| Apalancamiento ×2 o más en posiciones largas en el tiempo | El desplome del 10-oct-2025 (−61,7 %, entrada 0,2190 → mínimo 0,08385) liquida ×2 y más |
+| 1 USDT con todo el capital ×10 | Pierde en todas las variantes; ×5 queda bajo el mínimo de 5 USDT por orden |
+
+## 5. Reglas de riesgo aprendidas
+
+- **Liquidación (aislado):** precio promedio × (1 − 1/apalancamiento). Cubrir una caída del 80 % exige un
+  apalancamiento efectivo de ≈ ×1,25.
+- **Recompras con orden límite:** ×1,25 con 70 % de entrada + 9 % a −15 % + 21 % a −60 % cubre 85 % de caída
+  (+992 % en el periodo). Con ×1 y la misma tabla: +602 %, DD 50 %.
+- El stop loss tiene que estar antes que la liquidación (el programa avisa).
+- Operar más no da más ganancia: las comisiones se comen las señales de poca calidad.
+
+## 6. Situación actual (diario, RSI 28 + EMA 200)
+
+- Tendencia **bajista** desde el 8-oct-2026 (short abierto a 0,0840, +43 % a 21-dic).
+- Divergencia **alcista** confirmada el 25-nov-2026 (mínimos 14-nov → 20-nov); el 5-dic hizo un nuevo mínimo
+  (0,04153) y el 16-dic un doble suelo (0,04257, RSI más alto).
+- **Falta la confirmación:** que el RSI 28 (38,4) cruce su EMA 200 (42,7) hacia arriba → cierre diario
+  ≈ **0,051** (≈ 0,049–0,050 con RSI 21–24). La divergencia vale para el cruce hasta finales de enero de 2027.
+
+## 7. Próximas ideas a probar
+
+1. **Compras en retrocesos dentro de la tendencia:** en tendencia alcista del diario, comprar cuando el RSI de una
+   temporalidad intermedia (4h / 1h) baja a cierto nivel; en bajista, vender cuando sube. (La RSI de 1m filtrada no
+   sirvió; falta probar 1h / 4h con niveles menos extremos.)
+2. **Salida más rápida del swing diario:** salir cuando el RSI vuelve a cruzar su EMA en contra, sin esperar otra
+   divergencia, para bajar el drawdown de 90 % y quizá permitir ×2.
+3. **Modo de grid «según la tendencia del diario»** en el programa: cambia solo entre long y short.
+4. **Periodo del RSI por moneda:** comprobar BTC con 42 (hay que descargar sus datos) y buscar el de cada moneda.
+5. Combinar: grid a favor de la tendencia + RSI de 1m para los pánicos (son independientes).
