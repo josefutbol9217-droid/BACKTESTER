@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 23 de diciembre de 2026.
+Última actualización: 23 de diciembre de 2026 (retrocesos 1h/4h).
 
 ## 1. Objetivo y reglas del juego
 
@@ -99,6 +99,31 @@ Gana en los dos periodos, pero solo sin apalancamiento. El problema es la salida
 
 Depende de pocos picos (el 10-oct-2025 dio +11,92 de los +28). Gana porque compra los pánicos.
 
+### 3.5 Retrocesos del RSI dentro de la tendencia del diario (1h y 4h) — probado el 23-dic-2026
+
+Long cuando el RSI (1h o 4h) baja de un nivel **y** la tendencia del diario es alcista; sale cuando el RSI sube de
+otro nivel **o** la tendencia cambia. Short al revés (RSI > 100 − nivel con tendencia bajista). 100 USDT, 100 % del
+capital ×1. Se probaron RSI 7/14/21, entrada 25/30/35/40, salida 55/65/75, SL no/5/10 en 1h y 4h (432 combinaciones).
+
+| | Ganan en búsqueda (2021–2024) y comprobación (2025–2026) |
+|---|---|
+| **Sin** filtro de tendencia | **0 de 216** (mediana −95 % / −70 %) |
+| **Con** filtro de tendencia | **58 de 216** (35 en 1h, 23 en 4h) |
+
+- Zona más sólida: **1h, RSI 21, entrada 35–40** (8 y 6 de 9 variantes vecinas ganan). Salida 75 > 65 > 55. Sin SL o SL 10 %.
+- Mejores candidatos (2021-03 → 2026-11, capital 100 compuesto):
+
+| Versión (1h) | Total | Op./semana | Aciertos | Peor caída | Sin las 3 mejores | Años |
+|---|---|---|---|---|---|---|
+| RSI 7 <30 / >75, sin SL | **+517 %** | 1,7 | 67 % | 71 % | +354 % | 2021 −14 · 2022 −32 · 2023 +87 · 2024 +197 · 2025 +237 · 2026 +43 |
+| RSI 21 <40 / >55, sin SL | +126 % | 1,4 | 69 % | 58 % | +69 % | 2022 −45, resto positivo |
+| RSI 21 <35 / >55, SL 10 % | +105 % | 1,0 | 67 % | 51 % | +16 % | 2022 −46 |
+
+- **El año 2022 pierde en todas:** el diario marcaba tendencia alcista (oct-2021 → abr-2024) mientras DOGE caía un 80 %.
+  Cuando la tendencia del diario se equivoca, comprar retrocesos pierde. Mejorar la salida de la tendencia (idea 7.2)
+  es lo que más puede mejorar esta estrategia.
+- Las caídas siguen siendo grandes (50–70 %) con todo el capital ×1: hay que usar una parte del capital.
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
@@ -131,9 +156,8 @@ Depende de pocos picos (el 10-oct-2025 dio +11,92 de los +28). Gana porque compr
 
 ## 7. Próximas ideas a probar
 
-1. **Compras en retrocesos dentro de la tendencia:** en tendencia alcista del diario, comprar cuando el RSI de una
-   temporalidad intermedia (4h / 1h) baja a cierto nivel; en bajista, vender cuando sube. (La RSI de 1m filtrada no
-   sirvió; falta probar 1h / 4h con niveles menos extremos.)
+1. ~~Compras en retrocesos dentro de la tendencia~~ → probado (sección 3.5): funciona en 1h con el filtro, pero 2022
+   pierde por el error de la tendencia.
 2. **Salida más rápida del swing diario:** salir cuando el RSI vuelve a cruzar su EMA en contra, sin esperar otra
    divergencia, para bajar el drawdown de 90 % y quizá permitir ×2.
 3. **Modo de grid «según la tendencia del diario»** en el programa: cambia solo entre long y short.
