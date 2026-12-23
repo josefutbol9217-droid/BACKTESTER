@@ -265,12 +265,12 @@ def crossunder(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 @njit(cache=_CACHE)
-def _divergence_kernel(high, low, r, m, L, R, rmin, rmax, wait):
+def _divergence_kernel(high, low, close, r, m, L, R, rmin, rmax, wait, exit_mode):
     n = r.shape[0]
     trend = np.zeros(n)
     d_up = np.zeros(n)
     d_dn = np.zeros(n)
-    ev = np.zeros((n // 2 + 4, 4), np.int64)  # tipo (+1/-1 divergencia, +2/-2 cambio de tendencia), a, b, vela
+    ev = np.zeros((n + 4, 4), np.int64)  # tipo (+1/-1 divergencia, +2/-2 cambio de tendencia), a, b, vela
     ne = 0
     plo = np.empty(n, np.int64)
     phi = np.empty(n, np.int64)
@@ -279,6 +279,9 @@ def _divergence_kernel(high, low, r, m, L, R, rmin, rmax, wait):
     pend = 0
     pend_at = -1
     pos = 0
+    last = 0
+    pend_px = 0.0
+    inval = 0.0
     for i in range(n):
         p = i - R
         if p - L >= 0:
@@ -335,6 +338,7 @@ def _divergence_kernel(high, low, r, m, L, R, rmin, rmax, wait):
                                 d_dn[i] = 1.0
                             pend = side
                             pend_at = i
+                            pend_px = low[p] if side == 1 else high[p]  # extremo del precio en el 2.º pico
                             break
                     if side == 1:
                         plo[nlo] = p
@@ -342,23 +346,51 @@ def _divergence_kernel(high, low, r, m, L, R, rmin, rmax, wait):
                     else:
                         phi[nhi] = p
                         nhi += 1
-        if i > 0 and pend != 0 and i - pend_at <= wait and not np.isnan(m[i]) and not np.isnan(m[i - 1]):
-            up = r[i - 1] <= m[i - 1] and r[i] > m[i]
-            dn = r[i - 1] >= m[i - 1] and r[i] < m[i]
-            if (pend == 1 and up) or (pend == -1 and dn):
-                if pend != pos:
-                    pos = pend
-                    ev[ne, 0] = 2 * pend
-                    ev[ne, 1] = pend_at
-                    ev[ne, 2] = i
-                    ev[ne, 3] = i
-                    ne += 1
-                    pend = 0
+        ok = i > 0 and not np.isnan(m[i]) and not np.isnan(m[i - 1]) and not np.isnan(r[i - 1])
+        up = ok and r[i - 1] <= m[i - 1] and r[i] > m[i]
+        dn = ok and r[i - 1] >= m[i - 1] and r[i] < m[i]
+        flipped = False
+        if pend != 0 and i - pend_at <= wait and ((pend == 1 and up) or (pend == -1 and dn)):
+            if pend != pos:
+                pos = pend
+                last = pos
+                inval = pend_px
+                flipped = True
+                ev[ne, 0] = 2 * pend
+                ev[ne, 1] = pend_at
+                ev[ne, 2] = i
+                ev[ne, 3] = i
+                ne += 1
+                pend = 0
+        if exit_mode == 3 and not flipped:
+            if pos != 0 and ((pos == 1 and close[i] < inval) or (pos == -1 and close[i] > inval)):
+                ev[ne, 0] = 3 * pos  # el cierre rompió el extremo de la divergencia: el patrón quedó invalidado
+                ev[ne, 1] = i
+                ev[ne, 2] = i
+                ev[ne, 3] = i
+                ne += 1
+                pos = 0
+        elif exit_mode > 0 and not flipped:
+            if pos != 0 and ((pos == 1 and dn) or (pos == -1 and up)):
+                ev[ne, 0] = 3 * pos  # fin de la tendencia: el RSI volvió a cruzar su media en contra
+                ev[ne, 1] = i
+                ev[ne, 2] = i
+                ev[ne, 3] = i
+                ne += 1
+                pos = 0
+            elif exit_mode == 2 and pos == 0 and last != 0 and ((last == 1 and up) or (last == -1 and dn)):
+                pos = last  # vuelve a la misma tendencia al cruzar otra vez a favor
+                ev[ne, 0] = 2 * pos
+                ev[ne, 1] = i
+                ev[ne, 2] = i
+                ev[ne, 3] = i
+                ne += 1
         trend[i] = pos
     return trend, d_up, d_dn, ev[:ne]
 
 
-def rsi_divergences(high, low, r, m, pivot: int = 5, max_range: int = 60, wait: int = 60, min_range: int = 5):
+def rsi_divergences(high, low, r, m, pivot: int = 5, max_range: int = 60, wait: int = 60, min_range: int = 5,
+                    exit_mode: int = 0, close=None):
     """Divergencias regulares del RSI y la tendencia que confirman al cruzar el RSI su media.
 
     Divergencia alcista: dos mínimos del RSI (pivotes de `pivot` velas a cada lado) unidos por una línea que el RSI no
@@ -366,6 +398,11 @@ def rsi_divergences(high, low, r, m, pivot: int = 5, max_range: int = 60, wait: 
     Se conoce `pivot` velas después del segundo pivote (no mira el futuro). La tendencia pasa a +1 cuando, después de
     una divergencia alcista (como mucho `wait` velas después), el RSI cruza su media hacia arriba; a −1 con una bajista
     y el cruce hacia abajo. Devuelve tendencia, divergencia alcista (1 en la vela en que se confirma), bajista y eventos.
+
+    exit_mode 0: la tendencia dura hasta la señal contraria. 1: pasa a 0 (neutral) cuando el RSI cruza su media en
+    contra; vuelve solo con una divergencia nueva. 2: igual, pero vuelve a la misma tendencia si cruza otra vez a favor.
+    3: pasa a 0 si una vela cierra más allá del extremo del precio de la divergencia (mínimo en la alcista, máximo en la
+    bajista); vuelve solo con una divergencia nueva.
     """
     f = lambda a: np.ascontiguousarray(a, dtype=np.float64)  # noqa: E731
-    return _divergence_kernel(f(high), f(low), f(r), f(m), int(pivot), int(pivot), int(min_range), int(max_range), int(wait))
+    return _divergence_kernel(f(high), f(low), f(close if close is not None else (np.asarray(high) + np.asarray(low)) / 2), f(r), f(m), int(pivot), int(pivot), int(min_range), int(max_range), int(wait), int(exit_mode))

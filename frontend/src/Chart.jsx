@@ -305,7 +305,10 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
       if (it.ind.style?.divPrice !== false) for (const d of ev.divergences) segment(main, d.a, d.b, d.pa, d.pb, divColor(d.side), 'right')
       if (it.ind.style?.divMarks !== false) {
         for (const d of ev.divergences) if (d.at >= 0 && d.at < n) marks.push({ time: T[d.at], position: d.side === 'alcista' ? 'belowBar' : 'aboveBar', color: divColor(d.side), shape: 'circle', size: 0.6, text: 'Div.' })
-        for (const tr of ev.trends) if (tr.at >= 0 && tr.at < n) marks.push({ time: T[tr.at], position: tr.side === 'alcista' ? 'belowBar' : 'aboveBar', color: divColor(tr.side), shape: tr.side === 'alcista' ? 'arrowUp' : 'arrowDown', size: 2, text: tr.side === 'alcista' ? 'Tendencia alcista' : 'Tendencia bajista' })
+        for (const tr of ev.trends) if (tr.at >= 0 && tr.at < n) {
+          if (tr.side === 'fin') marks.push({ time: T[tr.at], position: 'aboveBar', color: '#9598a1', shape: 'square', size: 1, text: 'Fin de tendencia' })
+          else marks.push({ time: T[tr.at], position: tr.side === 'alcista' ? 'belowBar' : 'aboveBar', color: divColor(tr.side), shape: tr.side === 'alcista' ? 'arrowUp' : 'arrowDown', size: 2, text: tr.side === 'alcista' ? 'Tendencia alcista' : 'Tendencia bajista' })
+        }
       }
     }
     if (marks.length) candles.setMarkers(marks.sort((x, y) => x.time - y.time))

@@ -119,6 +119,7 @@ Indicador **«Divergencias del RSI (tendencia)»** (en el gráfico y en las estr
 - **Cambio de tendencia** (flecha): después de una divergencia, cuando el RSI cruza su EMA (200 por defecto) en la misma dirección.
 - Valores por defecto: RSI 28, EMA 200, 5 velas a cada lado del pico, hasta 60 velas entre picos y hasta 60 velas para cruzar la EMA.
 - En las reglas: `tendencia` vale 1 (alcista), −1 (bajista) o 0; `div_alcista` / `div_bajista` valen 1 en la vela en que se confirma la divergencia.
+- **Fin de la tendencia:** por defecto dura hasta la señal contraria. Con «Neutral si el cierre rompe el mínimo/máximo de la divergencia», la tendencia pasa a 0 cuando una vela cierra por debajo del mínimo de la divergencia alcista (o por encima del máximo de la bajista): el patrón quedó invalidado. Es la opción que mejor resultado dio en DOGE. También hay dos variantes por cruce de la EMA en contra (dieron peor resultado).
 
 **Temporalidad propia de un indicador:** en una estrategia, cada indicador puede usar una temporalidad mayor que la de la estrategia. Ejemplo: estrategia en 1m que solo compra si la tendencia del diario es alcista. Cada vela ve el valor de la última vela mayor ya cerrada. También funciona en la cuenta demo.
 

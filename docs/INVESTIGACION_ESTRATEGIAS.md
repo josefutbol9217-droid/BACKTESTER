@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 23 de diciembre de 2026 (retrocesos 1h/4h).
+Última actualización: 23 de diciembre de 2026 (retrocesos 1h/4h, fin de la tendencia).
 
 ## 1. Objetivo y reglas del juego
 
@@ -124,6 +124,30 @@ capital ×1. Se probaron RSI 7/14/21, entrada 25/30/35/40, salida 55/65/75, SL n
   es lo que más puede mejorar esta estrategia.
 - Las caídas siguen siendo grandes (50–70 %) con todo el capital ×1: hay que usar una parte del capital.
 
+### 3.6 Fin de la tendencia por invalidación del precio (mejora todo) — probado el 23-dic-2026
+
+La tendencia pasa a **neutral** si una vela diaria **cierra por debajo del mínimo de la divergencia alcista** (o por
+encima del máximo de la bajista): el patrón quedó invalidado. Vuelve solo con una divergencia nueva + cruce.
+En el programa: indicador «Divergencias del RSI», opción «Fin de la tendencia» → «Neutral si el cierre rompe…» (v0.9.0).
+
+| Estrategia (DOGE) | Salida actual | **Invalidación por precio** |
+|---|---|---|
+| Swing diario ×1 (2021-03 → 2026-11) | +918 %, DD 90 % | **+2319 %**, DD 78 % (búsq +469 %, compr +334 %, DD compr 29 %) |
+| Retrocesos 1h RSI 7 <30/>75 | +517 %, DD 71 % | **+1262 %**, DD 65 % (compr +269 %, DD 33 %) |
+| Retrocesos 1h RSI 21 <40/>55 | +126 %, DD 58 % | **+272 %**, DD 46 % (2022: −14 en vez de −45) |
+| Retrocesos 1h RSI 21 <35/>55 SL 10 | +105 %, DD 51 % | +101 %, DD 52 % (igual) |
+| Grid a favor ±50 % ×2 sin stop | +273 USDT | **+356 USDT** |
+| Grid a favor ±30 % ×2 con stop | +97 | **+164** |
+| Grid a favor ±30 % ×3 con stop | +146 | **+246** |
+
+- **Valores vecinos:** swing ×1 con RSI 21/24/28/32 y EMA 150/200/250 → mejora en las **12 de 12** combinaciones;
+  con RSI 21–28 todas entre +1866 % y +3074 %, positivas en búsqueda y comprobación. RSI 32 es el límite.
+- Corta el long equivocado de 2021-2022 el 4-dic-2021 (y los siguientes intentos alcistas de 2022 en pocas semanas).
+- El grid long 2022-10 → 2024-04 pasó a +113 USDT con DD 15 % (antes +0,07 con DD 80 %).
+- ×2 en el swing sigue liquidándose: el short de mayo-2021 (0,3907) tuvo una subida en contra del +49 % (0,58).
+- **Lo que NO sirvió:** pasar a neutral cuando el RSI cruza su EMA en contra (swing −47 %; el RSI 28 cruza su EMA
+  muy seguido: 47 cambios) y la variante que vuelve al cruzar a favor (179 cambios, +90 %).
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
@@ -158,8 +182,8 @@ capital ×1. Se probaron RSI 7/14/21, entrada 25/30/35/40, salida 55/65/75, SL n
 
 1. ~~Compras en retrocesos dentro de la tendencia~~ → probado (sección 3.5): funciona en 1h con el filtro, pero 2022
    pierde por el error de la tendencia.
-2. **Salida más rápida del swing diario:** salir cuando el RSI vuelve a cruzar su EMA en contra, sin esperar otra
-   divergencia, para bajar el drawdown de 90 % y quizá permitir ×2.
+2. ~~Salida más rápida de la tendencia~~ → probado (sección 3.6): el cruce de la EMA en contra no sirve; la
+   **invalidación por precio** mejora todo. Falta un stop para el swing que permita ×2.
 3. **Modo de grid «según la tendencia del diario»** en el programa: cambia solo entre long y short.
 4. **Periodo del RSI por moneda:** comprobar BTC con 42 (hay que descargar sus datos) y buscar el de cada moneda.
 5. Combinar: grid a favor de la tendencia + RSI de 1m para los pánicos (son independientes).

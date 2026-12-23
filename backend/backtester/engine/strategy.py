@@ -73,7 +73,11 @@ INDICATORS: dict[str, dict] = {
         {"key": "ma_length", "label": "EMA del RSI", "default": 200, "min": 2, "max": 1000, "kind": "int"},
         {"key": "pivot", "label": "Velas a cada lado del pico", "default": 5, "min": 1, "max": 50, "kind": "int"},
         {"key": "max_range", "label": "Máx. velas entre los dos picos", "default": 60, "min": 6, "max": 500, "kind": "int"},
-        {"key": "wait", "label": "Máx. velas para cruzar la EMA", "default": 60, "min": 0, "max": 1000, "kind": "int"}],
+        {"key": "wait", "label": "Máx. velas para cruzar la EMA", "default": 60, "min": 0, "max": 1000, "kind": "int"},
+        {"key": "exit_mode", "label": "Fin de la tendencia", "default": "contraria", "kind": "select", "options": [
+            ["contraria", "Solo con la señal contraria"], ["cruce", "Neutral al cruzar la EMA en contra"],
+            ["cruce_vuelve", "Neutral al cruzar en contra; vuelve al cruzar a favor"],
+            ["precio", "Neutral si el cierre rompe el mínimo/máximo de la divergencia"]]}],
         "lines": [["valor", "RSI"], ["media", "EMA del RSI"], ["tendencia", "Tendencia (1 alcista, −1 bajista)"],
                   ["div_alcista", "Divergencia alcista (1 al confirmarse)"],
                   ["div_bajista", "Divergencia bajista (1 al confirmarse)"]]},
@@ -468,7 +472,9 @@ def compute_indicator(ind: dict, bars: dict) -> dict[str, np.ndarray]:
     if t == "divergencia":
         r = ta.rsi(ta.source(bars, p["source"]), p["length"])
         m = ta.ema(r, int(p["ma_length"]))
-        trend, d_up, d_dn, ev = ta.rsi_divergences(bars["high"], bars["low"], r, m, p["pivot"], p["max_range"], p["wait"])
+        trend, d_up, d_dn, ev = ta.rsi_divergences(bars["high"], bars["low"], r, m, p["pivot"], p["max_range"], p["wait"],
+                                                   exit_mode={"contraria": 0, "cruce": 1, "cruce_vuelve": 2, "precio": 3}[p.get("exit_mode", "contraria")],
+                                                   close=bars["close"])
         return {"valor": r, "media": m, "tendencia": trend, "div_alcista": d_up, "div_bajista": d_dn, "_eventos": ev}
     if t == "volumen":
         v = np.asarray(bars["volume"], dtype=np.float64)

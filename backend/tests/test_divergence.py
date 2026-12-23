@@ -74,3 +74,23 @@ def test_indicator_lines_and_strategy_on_higher_timeframe():
         StrategyConfig.from_dict({"timeframe": "4h", "indicators": [{**ind, "tf": "1h"}], "rules": {"long_entry": rule}})
     same = StrategyConfig.from_dict({"timeframe": "1h", "indicators": [{**ind, "tf": "1h"}], "rules": {"long_entry": rule}})
     assert "tf" not in same.indicators[0]
+
+
+def test_exit_modes_end_the_trend():
+    c, h, lo = _series()
+    _, _, _, ev = _run(c, h, lo)
+    k = next(e for e in ev if e[0] == 2)[2] + 4
+    c = np.concatenate([c[:k], np.linspace(c[k - 1], 0.60, 30)])  # tras la tendencia alcista, cae por debajo del mínimo B
+    h, lo = c * 1.001, c * 0.999
+    r = ta.rsi(c, 7)
+    m = ta.ema(r, 20)
+    base, _, _, ev0 = ta.rsi_divergences(h, lo, r, m, pivot=3, max_range=60, wait=40)
+    t_up = next(e for e in ev0 if e[0] == 2)[2]
+    assert base[-1] == 1  # sin salida rápida sigue alcista
+    inval = lo[next(e for e in ev0 if e[0] == 1)[2]]
+    tp, _, _, evp = ta.rsi_divergences(h, lo, r, m, pivot=3, max_range=60, wait=40, exit_mode=3, close=c)
+    end = next(e for e in evp if e[0] == 3)[2]
+    assert end > t_up and c[end] < inval and c[end - 1] >= inval and tp[end] == 0 and tp[end - 1] == 1 and tp[-1] == 0
+    tc, _, _, evc = ta.rsi_divergences(h, lo, r, m, pivot=3, max_range=60, wait=40, exit_mode=1)
+    fin = next(e for e in evc if e[0] == 3)[2]
+    assert r[fin] < m[fin] and tc[fin] == 0 and tc[-1] == 0

@@ -111,7 +111,7 @@ def _div_events(lines: dict, bars: dict, k: int) -> dict:
                          "ra": round(float(r[a]), 4), "rb": round(float(r[b]), 4),
                          "pa": float(bars[col][a]), "pb": float(bars[col][b])})
         elif b >= k:
-            trends.append({"side": "alcista" if kind > 0 else "bajista", "at": b - k})
+            trends.append({"side": ("alcista" if kind > 0 else "bajista") if abs(kind) == 2 else "fin", "at": b - k})
     return {"divergences": divs[-400:], "trends": trends[-400:]}
 
 
