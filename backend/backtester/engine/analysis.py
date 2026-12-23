@@ -21,7 +21,7 @@ import numpy as np
 
 from ..data.repo import Repo
 from . import signal_kernel as K
-from .strategy import INDICATORS, REASONS, TF_MS, StrategyConfig, compute_indicators, load_bars, trade_rows, warmup_bars
+from .strategy import INDICATORS, REASONS, TF_MS, StrategyConfig, compute_indicators, htf_list, load_bars, load_htf, trade_rows, warmup_bars
 
 BEFORE = 30          # velas antes de la entrada
 AFTER = 30           # velas después de la salida
@@ -184,7 +184,7 @@ def build_package(repo: Repo, strategy: dict, result: dict, trades: np.ndarray, 
             warn.append("No se encontraron las velas descargadas: el paquete va sin velas ni simulaciones.")
     lines: list[tuple[str, np.ndarray]] = []
     if bars is not None:
-        inds = compute_indicators(cfg, bars)
+        inds = compute_indicators(cfg, bars, load_htf(repo, cfg, int(bars["time"][0]), end) if htf_list(cfg) else None)
         for ind in cfg.indicators:
             for key, _label in INDICATORS[ind["type"]]["lines"]:
                 a = np.asarray(inds[ind["id"]][key], dtype=np.float64)

@@ -73,10 +73,13 @@ def chart_data(body: ChartIn):
     for ind, given in zip(inds, body.indicators):
         tfs = clean_tfs(given.get("tfs"))
         try:
+            events = None
             if not tfs:
                 lines = compute_indicator(ind, bars)
                 rows = [{"key": key, "label": label, "values": _clean(lines[key][k:])}
                         for key, label in active_lines(ind)]
+                if "_eventos" in lines:
+                    events = _div_events(lines, bars, k)
             else:
                 rows = []
                 for htf in tfs:
@@ -89,10 +92,27 @@ def chart_data(body: ChartIn):
             out_inds.append({"id": ind["id"], "error": str(exc), "lines": []})
             continue
         out_inds.append({"id": ind["id"], "type": ind["type"], "params": ind["params"], "tfs": tfs,
-                         "lines": rows})
+                         "lines": rows, **({"events": events} if events is not None else {})})
     return {"available": True, "tf": body.tf, "demo": body.demo,
             **{c: raw[c][k:] for c in ("time", "open", "high", "low", "close", "volume")},
             "indicators": out_inds}
+
+
+def _div_events(lines: dict, bars: dict, k: int) -> dict:
+    """Divergencias y cambios de tendencia visibles, con índices de vela contados desde la primera vela enviada."""
+    r = lines["valor"]
+    divs, trends = [], []
+    for kind, a, b, at in lines["_eventos"].tolist():
+        if abs(kind) == 1:
+            if b < k:
+                continue
+            col = "low" if kind > 0 else "high"
+            divs.append({"side": "alcista" if kind > 0 else "bajista", "a": a - k, "b": b - k, "at": at - k,
+                         "ra": round(float(r[a]), 4), "rb": round(float(r[b]), 4),
+                         "pa": float(bars[col][a]), "pb": float(bars[col][b])})
+        elif b >= k:
+            trends.append({"side": "alcista" if kind > 0 else "bajista", "at": b - k})
+    return {"divergences": divs[-400:], "trends": trends[-400:]}
 
 
 def _htf_lines(body: ChartIn, ind: dict, bars: dict, k: int, htf: str) -> dict | None:

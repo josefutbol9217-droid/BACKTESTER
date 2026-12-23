@@ -24,6 +24,7 @@ from .core import (  # noqa: F401
     macd,
     rma,
     rsi,
+    rsi_divergences,
     sma,
     source,
     stdev,

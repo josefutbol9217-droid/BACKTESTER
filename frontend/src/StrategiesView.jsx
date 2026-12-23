@@ -45,7 +45,7 @@ function OperandPicker({ value, onChange, cat, indicators, allowNum = true }) {
         {allowNum && <option value="num">Número…</option>}
         <optgroup label="Indicadores">
           {indicators.map((ind) => cat.indicators[ind.type].lines.map(([l, label]) => (
-            <option key={`${ind.id}:${l}`} value={`ind:${ind.id}:${l}`}>{ind.id} · {label}</option>
+            <option key={`${ind.id}:${l}`} value={`ind:${ind.id}:${l}`}>{ind.id}{ind.tf ? ` (${ind.tf})` : ''} · {label}</option>
           )))}
         </optgroup>
         <optgroup label="Precio">
@@ -95,7 +95,7 @@ function RuleGroup({ name, grp, set, cat, indicators, disabled }) {
   )
 }
 
-function IndicatorCard({ ind, set, remove, cat }) {
+function IndicatorCard({ ind, set, remove, cat, tf }) {
   const spec = cat.indicators[ind.type]
   const changeType = (type) => {
     const params = {}
@@ -112,6 +112,13 @@ function IndicatorCard({ ind, set, remove, cat }) {
         <button className="link neg" title="Quitar indicador" onClick={remove}>✕</button>
       </div>
       <div className="ind-params">
+        <label className="small" title="Por ejemplo: estrategia en 1m que solo compra si la tendencia del diario es alcista. Cada vela ve el valor de la última vela mayor ya cerrada.">
+          Temporalidad
+          <select value={ind.tf ?? ''} onChange={(e) => { const v = { ...ind }; if (e.target.value) v.tf = e.target.value; else delete v.tf; set(v) }}>
+            <option value="">La de la estrategia ({tf})</option>
+            {cat.timeframes.slice(cat.timeframes.indexOf(tf) + 1).map((t) => <option key={t} value={t}>{t}</option>)}
+          </select>
+        </label>
         {spec.params.map((p) => (
           <label key={p.key} className="small">
             {p.label}
@@ -332,7 +339,7 @@ function Editor({ cfg, set, cat }) {
         <Field label="Desde (UTC)"><input type="date" value={cfg.start} max={todayIso()} onChange={(e) => f('start')(e.target.value)} /></Field>
         <Field label="Hasta (incluido)"><input type="date" value={cfg.end} max={todayIso()} onChange={(e) => f('end')(e.target.value)} /></Field>
         <Field label="Temporalidad de las señales">
-          <select value={cfg.timeframe} onChange={(e) => f('timeframe')(e.target.value)}>
+          <select value={cfg.timeframe} onChange={(e) => { const v = e.target.value; const ix = cat.timeframes.indexOf(v); set({ ...cfg, timeframe: v, indicators: inds.map((x) => { if (!x.tf || cat.timeframes.indexOf(x.tf) > ix) return x; const { tf: _drop, ...rest } = x; return rest }) }) }}>
             {cat.timeframes.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         </Field>
@@ -347,7 +354,7 @@ function Editor({ cfg, set, cat }) {
 
       <h4>Indicadores ({inds.length} de {cat.max_indicators})</h4>
       <div className="ind-list">
-        {inds.map((ind, i) => <IndicatorCard key={ind.id} ind={ind} cat={cat} set={(v) => setInd(i, v)} remove={() => removeInd(i)} />)}
+        {inds.map((ind, i) => <IndicatorCard key={ind.id} ind={ind} cat={cat} tf={cfg.timeframe} set={(v) => setInd(i, v)} remove={() => removeInd(i)} />)}
         {inds.length < cat.max_indicators && <button className="btn small" onClick={addInd}>＋ Indicador</button>}
       </div>
 

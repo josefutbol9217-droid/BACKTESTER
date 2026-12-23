@@ -16,6 +16,7 @@ export const OVERLAY = new Set(['ema', 'sma', 'bb', 'vwap', 'volumen'])
 const PALETTE = ['#2962ff', '#f0b90b', '#e040fb', '#00bcd4', '#ff9800', '#8bc34a', '#f06292', '#9575cd', '#26a69a', '#ef5350']
 const LINE_DEFAULTS = {
   rsi: { valor: '#7e57c2', media: '#f7c600', bb_superior: '#4caf50', bb_inferior: '#4caf50' },
+  divergencia: { valor: '#7e57c2', media: '#f7c600', tendencia: '#26a69a', div_alcista: '#26a69a', div_bajista: '#ef5350' },
   bb: { media: '#ff6d00', superior: '#2962ff', inferior: '#2962ff' },
   macd: { macd: '#2962ff', senal: '#ff6d00', histograma: '#26a69a' },
   stoch: { k: '#2962ff', d: '#ff6d00' },
@@ -24,9 +25,10 @@ const LINE_DEFAULTS = {
 }
 // color propio de cada temporalidad en la vista de varias temporalidades
 export const TF_COLORS = { '1m': '#ef5350', '3m': '#f06292', '5m': '#ff9800', '15m': '#f0b90b', '30m': '#8bc34a', '1h': '#26a69a', '2h': '#00bcd4', '4h': '#2962ff', '1D': '#e040fb' }
-const LEVEL_DEFAULTS = { rsi: [70, 50, 30], stoch: [80, 20], adx: [25] }
+const LEVEL_DEFAULTS = { rsi: [70, 50, 30], divergencia: [70, 50, 30], stoch: [80, 20], adx: [25] }
 const FILL_DEFAULTS = {
   rsi: { bg: true, bgColor: '#7e57c2', upper: 70, lower: 30, grad: true, upColor: '#26a69a', downColor: '#ef5350' },
+  divergencia: { bg: true, bgColor: '#7e57c2', upper: 70, lower: 30, grad: false, upColor: '#26a69a', downColor: '#ef5350' },
   stoch: { bg: true, bgColor: '#2962ff', upper: 80, lower: 20, grad: false, upColor: '#26a69a', downColor: '#ef5350' },
 }
 const HISTOGRAM = { macd: 'histograma', volumen: 'valor' }
@@ -81,6 +83,7 @@ export function lineColor(ind, key, index) {
 export function lineHidden(ind, key, firstKey) {
   const h = ind.style?.hiddenLines?.[key]
   if (h != null) return h
+  if (ind.type === 'divergencia' && !['valor', 'media'].includes(baseKey(key))) return true // 1/−1: para las reglas
   return Boolean(keyTf(key)) && baseKey(key) !== firstKey
 }
 
@@ -96,7 +99,7 @@ export function newIndicator(type, catalog, existing) {
 
 export function indTitle(ind, catalog) {
   const spec = catalog?.indicators[ind.type]
-  const short = { ema: 'EMA', sma: 'SMA', rsi: 'RSI', bb: 'BB', macd: 'MACD', stoch: 'Estocástico', atr: 'ATR', vwap: 'VWAP', adx: 'ADX', volumen: 'Volumen' }[ind.type] ?? spec?.label
+  const short = { ema: 'EMA', sma: 'SMA', rsi: 'RSI', bb: 'BB', macd: 'MACD', stoch: 'Estocástico', atr: 'ATR', vwap: 'VWAP', adx: 'ADX', volumen: 'Volumen', divergencia: 'Divergencias RSI' }[ind.type] ?? spec?.label
   const vals = spec ? spec.params.filter((p) => !skipParam(ind.type, p.key, ind.params)).map((p) => {
     const v = ind.params?.[p.key] ?? p.default
     return p.kind === 'select' ? (p.options.find((o) => o[0] === v)?.[1].replace(' + Bandas de Bollinger', '+BB').replace(' (RMA)', '') ?? v) : v
@@ -287,12 +290,33 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         main.priceScale('vol').applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } })
       } else addLines(main, it, 'right')
     }
+    // divergencias: una línea entre los dos picos (en el RSI y en el precio) y una marca en cada cambio de tendencia
+    const marks = []
+    const segment = (chart, a, b, va, vb, color, scale) => {
+      if (a < 0 || b >= n || a >= b) return
+      const s = chart.addLineSeries({ color, lineWidth: 2, priceScaleId: scale, priceLineVisible: false, lastValueVisible: false,
+        crosshairMarkerVisible: false, autoscaleInfoProvider: () => null })
+      s.setData([{ time: T[a], value: va }, { time: T[b], value: vb }])
+    }
+    const divColor = (side) => (side === 'alcista' ? '#26a69a' : '#ef5350')
+    for (const it of items) {
+      const ev = valuesById[it.ind.id]?.events
+      if (!ev || it.ind.style?.hidden) continue
+      if (it.ind.style?.divPrice !== false) for (const d of ev.divergences) segment(main, d.a, d.b, d.pa, d.pb, divColor(d.side), 'right')
+      if (it.ind.style?.divMarks !== false) {
+        for (const d of ev.divergences) if (d.at >= 0 && d.at < n) marks.push({ time: T[d.at], position: d.side === 'alcista' ? 'belowBar' : 'aboveBar', color: divColor(d.side), shape: 'circle', size: 0.6, text: 'Div.' })
+        for (const tr of ev.trends) if (tr.at >= 0 && tr.at < n) marks.push({ time: T[tr.at], position: tr.side === 'alcista' ? 'belowBar' : 'aboveBar', color: divColor(tr.side), shape: tr.side === 'alcista' ? 'arrowUp' : 'arrowDown', size: 2, text: tr.side === 'alcista' ? 'Tendencia alcista' : 'Tendencia bajista' })
+      }
+    }
+    if (marks.length) candles.setMarkers(marks.sort((x, y) => x.time - y.time))
     // un panel por oscilador
     panes.forEach((it, k) => {
       const el = paneBoxes.current[it.ind.id]
       if (!el) return
       const c = mk(el, { timeScale: { ...THEME.timeScale, visible: maxPane ? it.ind.id === maxPane : k === panes.length - 1 } })
       const s = it.ind.style?.hidden ? [] : addLines(c, it, 'right')
+      const ev = valuesById[it.ind.id]?.events
+      if (ev && !it.ind.style?.hidden) for (const d of ev.divergences) segment(c, d.a, d.b, d.ra, d.rb, divColor(d.side), 'right')
       const shown = it.ind.style?.hidden ? [] : it.lines.filter((l) => !l.hidden)
       if (!s.length) { const w = c.addLineSeries({ visible: false }); w.setData(T.map((t) => ({ time: t }))); s.push(w) }
       firstSeries.push(s[0])
@@ -479,6 +503,18 @@ export function IndicatorSettings({ ind, catalog, timeframes = [], chartTf, onSa
                 {[1, 2, 3, 4].map((w) => <option key={w} value={w}>{w}</option>)}
               </select>
             </label>
+            {ind.type === 'divergencia' && (
+              <>
+                <div className="modal-sub">Divergencias</div>
+                <label className="modal-field">
+                  <span><input type="checkbox" checked={style.divPrice !== false} onChange={(e) => setStyle({ ...style, divPrice: e.target.checked })} /> Dibujar cada divergencia también sobre el precio</span>
+                </label>
+                <label className="modal-field">
+                  <span><input type="checkbox" checked={style.divMarks !== false} onChange={(e) => setStyle({ ...style, divMarks: e.target.checked })} /> Marcar las divergencias («Div.») y los cambios de tendencia (flechas)</span>
+                </label>
+                <p className="muted small">Verde: alcista (el precio hace un mínimo más bajo y el RSI uno más alto). Rojo: bajista. La flecha de tendencia aparece cuando, después de la divergencia, el RSI cruza su EMA en la misma dirección.</p>
+              </>
+            )}
             {!overlay && (
               <>
                 <div className="modal-sub">Niveles (bandas horizontales)</div>

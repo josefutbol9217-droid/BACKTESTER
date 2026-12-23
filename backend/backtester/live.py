@@ -30,7 +30,7 @@ import httpx
 import numpy as np
 
 from . import ta
-from .engine.strategy import DIST_MODES, TF_MS, StrategyConfig, build_signals, warmup_bars
+from .engine.strategy import DIST_MODES, TF_MS, StrategyConfig, build_signals, htf_list, htf_warmup, warmup_bars
 from .paths import app_state_dir
 
 log = logging.getLogger("backtester.live")
@@ -476,7 +476,19 @@ class LiveRunner:
         if not b["time"].shape[0] or int(b["time"][-1]) < bar_open:
             return  # todavía no está cerrada en Binance: se revisa en la próxima vuelta
         n = b["time"].shape[0]
-        sig = build_signals(self.cfg, b)
+        htf = {}
+        now_ms = int(self.clock() * 1000)
+        cache = self.__dict__.setdefault("_htf_cache", {})
+        for tf in htf_list(self.cfg):  # indicadores en una temporalidad mayor (p. ej. la tendencia del diario)
+            got = cache.get(tf)
+            if got is None or now_ms >= got[0]:  # se vuelve a pedir solo cuando cierra una vela nueva de esa temporalidad
+                hk = self.c.klines(self.symbol, tf.lower() if tf == "1D" else tf, htf_warmup(self.cfg, tf) + 2)
+                hok = hk["close_time"] < now_ms
+                hb = {k: v[hok] for k, v in hk.items() if k != "close_time"}
+                nxt = int(hk["close_time"][-1]) + 1 if hk["time"].shape[0] else now_ms + TF_MS[tf]
+                got = cache[tf] = (nxt if nxt > now_ms else now_ms + 60_000, hb)
+            htf[tf] = got[1]
+        sig = build_signals(self.cfg, b, htf=htf)
         s = int(sig[-1])
         self.last_bar = int(b["time"][-1])
         names = [nm for bit, nm in ((1, "entrada long"), (2, "salida long"), (4, "entrada short"), (8, "salida short"),

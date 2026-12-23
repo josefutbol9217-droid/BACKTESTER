@@ -262,3 +262,110 @@ def crossunder(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     prev_b = np.concatenate([[np.nan], b[:-1]])
     with np.errstate(invalid="ignore"):
         return (a < b) & (prev_a >= prev_b)
+
+
+@njit(cache=_CACHE)
+def _divergence_kernel(high, low, r, m, L, R, rmin, rmax, wait):
+    n = r.shape[0]
+    trend = np.zeros(n)
+    d_up = np.zeros(n)
+    d_dn = np.zeros(n)
+    ev = np.zeros((n // 2 + 4, 4), np.int64)  # tipo (+1/-1 divergencia, +2/-2 cambio de tendencia), a, b, vela
+    ne = 0
+    plo = np.empty(n, np.int64)
+    phi = np.empty(n, np.int64)
+    nlo = 0
+    nhi = 0
+    pend = 0
+    pend_at = -1
+    pos = 0
+    for i in range(n):
+        p = i - R
+        if p - L >= 0:
+            bad = False
+            for k in range(p - L, p + R + 1):
+                if np.isnan(r[k]):
+                    bad = True
+                    break
+            if not bad:
+                is_lo = True
+                is_hi = True
+                for k in range(p - L, p + R + 1):
+                    if k < p:
+                        if not (r[k] > r[p]):
+                            is_lo = False
+                        if not (r[k] < r[p]):
+                            is_hi = False
+                    elif k > p:
+                        if r[k] < r[p]:
+                            is_lo = False
+                        if r[k] > r[p]:
+                            is_hi = False
+                for side in (1, -1):
+                    if (side == 1 and not is_lo) or (side == -1 and not is_hi):
+                        continue
+                    cnt = nlo if side == 1 else nhi
+                    for q in range(cnt - 1, -1, -1):
+                        a = plo[q] if side == 1 else phi[q]
+                        if p - a > rmax:
+                            break
+                        if p - a < rmin:
+                            continue
+                        if side == 1:
+                            cond = r[p] > r[a] and low[p] < low[a]
+                        else:
+                            cond = r[p] < r[a] and high[p] > high[a]
+                        if not cond:
+                            continue
+                        clean = True
+                        for k in range(a + 1, p):
+                            line = r[a] + (r[p] - r[a]) * (k - a) / (p - a)
+                            if (side == 1 and not (r[k] > line)) or (side == -1 and not (r[k] < line)):
+                                clean = False
+                                break
+                        if clean:
+                            ev[ne, 0] = side
+                            ev[ne, 1] = a
+                            ev[ne, 2] = p
+                            ev[ne, 3] = i
+                            ne += 1
+                            if side == 1:
+                                d_up[i] = 1.0
+                            else:
+                                d_dn[i] = 1.0
+                            pend = side
+                            pend_at = i
+                            break
+                    if side == 1:
+                        plo[nlo] = p
+                        nlo += 1
+                    else:
+                        phi[nhi] = p
+                        nhi += 1
+        if i > 0 and pend != 0 and i - pend_at <= wait and not np.isnan(m[i]) and not np.isnan(m[i - 1]):
+            up = r[i - 1] <= m[i - 1] and r[i] > m[i]
+            dn = r[i - 1] >= m[i - 1] and r[i] < m[i]
+            if (pend == 1 and up) or (pend == -1 and dn):
+                if pend != pos:
+                    pos = pend
+                    ev[ne, 0] = 2 * pend
+                    ev[ne, 1] = pend_at
+                    ev[ne, 2] = i
+                    ev[ne, 3] = i
+                    ne += 1
+                    pend = 0
+        trend[i] = pos
+    return trend, d_up, d_dn, ev[:ne]
+
+
+def rsi_divergences(high, low, r, m, pivot: int = 5, max_range: int = 60, wait: int = 60, min_range: int = 5):
+    """Divergencias regulares del RSI y la tendencia que confirman al cruzar el RSI su media.
+
+    Divergencia alcista: dos mínimos del RSI (pivotes de `pivot` velas a cada lado) unidos por una línea que el RSI no
+    cruza entre ellos; el RSI hace un mínimo más alto y el precio un mínimo más bajo. Bajista: lo mismo con los máximos.
+    Se conoce `pivot` velas después del segundo pivote (no mira el futuro). La tendencia pasa a +1 cuando, después de
+    una divergencia alcista (como mucho `wait` velas después), el RSI cruza su media hacia arriba; a −1 con una bajista
+    y el cruce hacia abajo. Devuelve tendencia, divergencia alcista (1 en la vela en que se confirma), bajista y eventos.
+    """
+    f = lambda a: np.ascontiguousarray(a, dtype=np.float64)  # noqa: E731
+    return _divergence_kernel(f(high), f(low), f(r), f(m), int(pivot), int(pivot), int(min_range), int(max_range), int(wait))

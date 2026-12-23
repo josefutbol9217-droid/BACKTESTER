@@ -68,6 +68,15 @@ INDICATORS: dict[str, dict] = {
         {"key": "di_length", "label": "Periodo DI", "default": 14, "min": 1, "max": 500, "kind": "int"},
         {"key": "adx_smoothing", "label": "Suavizado ADX", "default": 14, "min": 1, "max": 500, "kind": "int"}],
         "lines": [["adx", "ADX"], ["di_mas", "+DI"], ["di_menos", "−DI"]]},
+    "divergencia": {"label": "Divergencias del RSI (tendencia)", "params": [
+        {"key": "length", "label": "Periodo del RSI", "default": 28, "min": 2, "max": 500, "kind": "int"}, _SRC,
+        {"key": "ma_length", "label": "EMA del RSI", "default": 200, "min": 2, "max": 1000, "kind": "int"},
+        {"key": "pivot", "label": "Velas a cada lado del pico", "default": 5, "min": 1, "max": 50, "kind": "int"},
+        {"key": "max_range", "label": "Máx. velas entre los dos picos", "default": 60, "min": 6, "max": 500, "kind": "int"},
+        {"key": "wait", "label": "Máx. velas para cruzar la EMA", "default": 60, "min": 0, "max": 1000, "kind": "int"}],
+        "lines": [["valor", "RSI"], ["media", "EMA del RSI"], ["tendencia", "Tendencia (1 alcista, −1 bajista)"],
+                  ["div_alcista", "Divergencia alcista (1 al confirmarse)"],
+                  ["div_bajista", "Divergencia bajista (1 al confirmarse)"]]},
     "volumen": {"label": "Volumen", "params": [
         {"key": "ma_length", "label": "Periodo de la media", "default": 20, "min": 1, "max": 1000, "kind": "int"}],
         "lines": [["valor", "Volumen"], ["media", "Media del volumen"]]},
@@ -284,6 +293,13 @@ class StrategyConfig:
 
     def _validate_indicators(self) -> None:
         self.indicators = clean_indicators(self.indicators, MAX_INDICATORS)
+        for ind in self.indicators:
+            tf = ind.get("tf")
+            if tf == self.timeframe:
+                ind.pop("tf")
+            elif tf and TF_MS[tf] < TF_MS.get(self.timeframe, 0):
+                raise ValueError(f"Indicador {ind['id']}: su temporalidad ({tf}) debe ser mayor que la de la estrategia "
+                                 f"({self.timeframe})")
 
     def _validate_operand(self, op, where: str) -> dict:
         if not isinstance(op, dict):
@@ -375,7 +391,10 @@ def clean_indicators(indicators, max_n: int) -> list[dict]:
                 if not p["min"] <= v <= p["max"]:
                     raise ValueError(f"Indicador {k + 1}: «{p['label']}» debe estar entre {p['min']} y {p['max']}")
             params[p["key"]] = v
-        clean.append({"id": iid, "type": ind["type"], "params": params})
+        item = {"id": iid, "type": ind["type"], "params": params}
+        if ind.get("tf") in ALL_TFS:
+            item["tf"] = ind["tf"]  # temporalidad propia del indicador (en estrategias: una mayor que la de la estrategia)
+        clean.append(item)
     return clean
 
 
@@ -395,6 +414,8 @@ def warmup_bars(cfg: StrategyConfig) -> int:
     """Velas previas al inicio para que los indicadores ya estén «calientes» (como en TradingView)."""
     longest = cfg.atr_length
     for ind in cfg.indicators:
+        if ind.get("tf"):
+            continue  # se calienta con sus propias velas (ver load_htf)
         for k, v in ind["params"].items():
             if type(v) is int:
                 longest = max(longest, int(v))
@@ -444,6 +465,11 @@ def compute_indicator(ind: dict, bars: dict) -> dict[str, np.ndarray]:
     if t == "adx":
         plus, minus, a = ta.adx(bars, p["di_length"], p["adx_smoothing"])
         return {"adx": a, "di_mas": plus, "di_menos": minus}
+    if t == "divergencia":
+        r = ta.rsi(ta.source(bars, p["source"]), p["length"])
+        m = ta.ema(r, int(p["ma_length"]))
+        trend, d_up, d_dn, ev = ta.rsi_divergences(bars["high"], bars["low"], r, m, p["pivot"], p["max_range"], p["wait"])
+        return {"valor": r, "media": m, "tendencia": trend, "div_alcista": d_up, "div_bajista": d_dn, "_eventos": ev}
     if t == "volumen":
         v = np.asarray(bars["volume"], dtype=np.float64)
         return {"valor": v, "media": ta.sma(v, p["ma_length"])}
@@ -475,8 +501,44 @@ def align_htf(time_ms: np.ndarray, tf_ms: int, htf_time_ms: np.ndarray, htf_ms: 
     return out
 
 
-def compute_indicators(cfg: StrategyConfig, bars: dict) -> dict[str, dict[str, np.ndarray]]:
-    return {ind["id"]: compute_indicator(ind, bars) for ind in cfg.indicators}
+def htf_list(cfg: StrategyConfig) -> list[str]:
+    """Temporalidades mayores que usan los indicadores de la estrategia (por ejemplo la tendencia del diario)."""
+    return sorted({ind["tf"] for ind in cfg.indicators if ind.get("tf")}, key=lambda tf: TF_MS[tf])
+
+
+def htf_warmup(cfg: StrategyConfig, tf: str) -> int:
+    return indicators_warmup([ind for ind in cfg.indicators if ind.get("tf") == tf])
+
+
+def load_htf(repo: Repo, cfg: StrategyConfig, start_ms: int, end_ms: int) -> dict[str, dict]:
+    """Velas de cada temporalidad mayor (con su calentamiento) para los indicadores que la usan."""
+    out = {}
+    for tf in htf_list(cfg):
+        data = repo.store.load_range("um", cfg.symbol, derived_kind(tf), start_ms - htf_warmup(cfg, tf) * TF_MS[tf], end_ms)
+        if data is None or not data["time"].shape[0]:
+            raise ValueError(f"No hay velas de {tf} descargadas para los indicadores en {tf}. Descárgalas en «Datos».")
+        b = {k: np.ascontiguousarray(data[k], dtype=np.float64) for k in ("open", "high", "low", "close", "volume")}
+        b["time"] = np.ascontiguousarray(data["time"], dtype=np.int64)
+        out[tf] = b
+    return out
+
+
+def compute_indicators(cfg: StrategyConfig, bars: dict, htf: dict | None = None) -> dict[str, dict[str, np.ndarray]]:
+    """Indicadores en la temporalidad de la estrategia. Los de una temporalidad mayor se calculan con sus velas y cada
+    vela de la estrategia ve el valor de la última vela mayor ya cerrada (sin mirar el futuro)."""
+    out = {}
+    for ind in cfg.indicators:
+        tf = ind.get("tf")
+        if not tf:
+            out[ind["id"]] = compute_indicator(ind, bars)
+            continue
+        hb = (htf or {}).get(tf)
+        if hb is None:
+            raise ValueError(f"Faltan las velas de {tf} para el indicador {ind['id']}")
+        lines = compute_indicator(ind, hb)
+        out[ind["id"]] = {k: align_htf(bars["time"], TF_MS[cfg.timeframe], hb["time"], TF_MS[tf], v)
+                          for k, v in lines.items() if not k.startswith("_")}
+    return out
 
 
 def _operand(op: dict, bars: dict, inds: dict, n: int) -> np.ndarray:
@@ -517,11 +579,11 @@ def eval_group(grp: dict, bars: dict, inds: dict, n: int) -> np.ndarray:
     return np.logical_or.reduce(parts)
 
 
-def build_signals(cfg: StrategyConfig, bars: dict, inds: dict | None = None) -> np.ndarray:
+def build_signals(cfg: StrategyConfig, bars: dict, inds: dict | None = None, htf: dict | None = None) -> np.ndarray:
     """Bits por vela, calculados con datos hasta el cierre de esa vela: 1/2 entrada/salida long, 4/8 short."""
     n = bars["time"].shape[0]
     if inds is None:
-        inds = compute_indicators(cfg, bars)
+        inds = compute_indicators(cfg, bars, htf)
     sig = np.zeros(n, dtype=np.int8)
     for bit, g in ((1, "long_entry"), (2, "long_exit"), (4, "short_entry"), (8, "short_exit"), (16, "long_add"),
                    (32, "short_add")):
@@ -626,7 +688,7 @@ def month_cache(repo: Repo, cfg: StrategyConfig, tt: np.ndarray, end_ms: int, us
 
 
 def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None, bars: dict | None = None,
-                 months_data: list | None = None) -> dict:
+                 months_data: list | None = None, htf: dict | None = None) -> dict:
     """Corre el backtest. `bars` y `months_data` permiten pasar los datos ya cargados (optimizador, pruebas)."""
     t_start = time.perf_counter()
     cfg.validate()
@@ -647,7 +709,9 @@ def run_strategy(repo: Repo, cfg: StrategyConfig, progress=None, cancelled=None,
     if k1 <= k0:
         raise ValueError(no_data)
     warm_have = k0
-    inds = compute_indicators(cfg, bars)
+    if htf is None and htf_list(cfg):
+        htf = load_htf(repo, cfg, int(tt[0]), end_ms)
+    inds = compute_indicators(cfg, bars, htf)
     sig = build_signals(cfg, bars, inds)
     need_atr = "atr" in (cfg.sl_mode, cfg.tp_mode, cfg.trail_mode, cfg.be_mode)
     atrv = ta.atr(bars, cfg.atr_length) if need_atr else np.full(tt.shape[0], np.nan)
@@ -1026,7 +1090,7 @@ def chart_window(repo: Repo, cfg: StrategyConfig, trades: np.ndarray | None, cen
     k = int(np.searchsorted(bars["time"], start_ms))
     if k >= bars["time"].shape[0]:
         return {"available": False}
-    inds = compute_indicators(cfg, bars)
+    inds = compute_indicators(cfg, bars, load_htf(repo, cfg, int(bars["time"][0]), end_ms) if htf_list(cfg) else None)
 
     def clean(a):
         a = np.asarray(a[k:], dtype=np.float64)
@@ -1036,6 +1100,8 @@ def chart_window(repo: Repo, cfg: StrategyConfig, trades: np.ndarray | None, cen
     for ind in cfg.indicators:
         spec = INDICATORS[ind["type"]]
         for key, label in spec["lines"]:
+            if key in ("tendencia", "div_alcista", "div_bajista"):
+                continue  # valores 1/−1: se usan en las reglas, no se dibujan junto al RSI
             lines.append({"ind": ind["id"], "type": ind["type"], "line": key, "label": f"{ind['id']} {label}",
                           "overlay": ind["type"] in OVERLAY_TYPES, "values": clean(inds[ind["id"]][key])})
     t = bars["time"][k:]

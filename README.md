@@ -111,6 +111,17 @@ cada margen y distancia se puede optimizar.
 - La tabla y el resultado muestran **hasta qué caída aguanta** la posición con todas las recompras hechas.
 - Margen aislado: la pérdida abierta de la posición no resta del saldo libre para recomprar.
 
+### Divergencias del RSI y tendencia
+
+Indicador **«Divergencias del RSI (tendencia)»** (en el gráfico y en las estrategias):
+
+- **Divergencia alcista** (verde): el precio hace un mínimo más bajo y el RSI un mínimo más alto. **Bajista** (roja): el precio hace un máximo más alto y el RSI un máximo más bajo. Se comparan dos picos del RSI unidos por una línea que el RSI no atraviesa entre ellos (como se dibuja a mano). Un pico se confirma 5 velas después (no mira el futuro).
+- **Cambio de tendencia** (flecha): después de una divergencia, cuando el RSI cruza su EMA (200 por defecto) en la misma dirección.
+- Valores por defecto: RSI 28, EMA 200, 5 velas a cada lado del pico, hasta 60 velas entre picos y hasta 60 velas para cruzar la EMA.
+- En las reglas: `tendencia` vale 1 (alcista), −1 (bajista) o 0; `div_alcista` / `div_bajista` valen 1 en la vela en que se confirma la divergencia.
+
+**Temporalidad propia de un indicador:** en una estrategia, cada indicador puede usar una temporalidad mayor que la de la estrategia. Ejemplo: estrategia en 1m que solo compra si la tendencia del diario es alcista. Cada vela ve el valor de la última vela mayor ya cerrada. También funciona en la cuenta demo.
+
 ### Dibujos en el gráfico
 
 A la izquierda del gráfico hay una barra como la de TradingView: línea de tendencia, rayo, línea extendida,

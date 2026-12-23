@@ -21,7 +21,7 @@ def client(tmp_path, monkeypatch):
     repo = Repo(data_dir)
     n = 3 * 1440
     k = np.arange(n)
-    c = 0.1 * np.exp(0.05 * np.sin(k / 60.0))
+    c = 0.1 * np.exp(0.05 * np.sin(k / 60.0) * (1 + 0.6 * np.sin(k / 700.0)) + 0.03 * np.sin(k / 1500.0))
     o = np.concatenate([[c[0]], c[:-1]])
     repo.store.write_month("um", "DOGEUSDT", "klines_1m", "2024-01", {
         "time": T0 + k.astype(np.int64) * 60_000, "open": o, "high": np.maximum(o, c) * 1.0005,
@@ -207,3 +207,39 @@ def test_chart_rsi_smoothing_and_multi_timeframe(client):
     saved = client.put("/api/chart/layout", json={"layout": lay}).json()
     assert saved["indicators"][0]["tfs"] == ["1m", "5m", "1h", "4h"]
     assert client.post("/api/chart/data", json={"tf": "5m", "demo": True, "indicators": [mtf]}).status_code == 200
+
+
+def test_divergences_on_chart_and_strategy_with_higher_timeframe(client):
+    div = {"id": "d", "type": "divergencia", "params": {"length": 7, "ma_length": 20, "pivot": 3, "max_range": 120, "wait": 120}}
+    r = client.post("/api/chart/data", json={"tf": "5m", "limit": 800, "indicators": [div]}).json()
+    ind = r["indicators"][0]
+    assert [ln["key"] for ln in ind["lines"]] == ["valor", "media", "tendencia", "div_alcista", "div_bajista"]
+    ev = ind["events"]
+    assert ev["divergences"] and ev["trends"]
+    d = ev["divergences"][-1]
+    assert d["side"] in ("alcista", "bajista") and d["a"] < d["b"] < d["at"] < 800
+    close = r["low"] if d["side"] == "alcista" else r["high"]
+    if d["a"] >= 0:
+        assert d["pa"] == close[d["a"]] and d["pb"] == close[d["b"]]
+    trend = ind["lines"][2]["values"]
+    t = ev["trends"][-1]
+    assert trend[t["at"]] == (1 if t["side"] == "alcista" else -1)
+
+    # estrategia de 5m que vende en corto con la tendencia de 1h bajista y cierra cuando pasa a alcista
+    cfg = client.get("/api/strategies/defaults").json()
+    up = {"left": {"kind": "ind", "ind": "d", "line": "tendencia"}, "op": "mayor", "right": {"kind": "num", "value": 0}}
+    dn = {**up, "op": "menor"}
+    cfg.update(name="Tendencia 1h", start="2024-01-01", end="2024-01-03", timeframe="5m", direction="short",
+               indicators=[{**div, "tf": "1h"}], rules={"short_entry": {"logic": "y", "conds": [dn]},
+                                                        "short_exit": {"logic": "y", "conds": [up]}})
+    sid = client.post("/api/strategies", json={"config": cfg}).json()["id"]
+    assert client.get(f"/api/strategies/{sid}").json()["config"]["indicators"][0]["tf"] == "1h"
+    assert client.post(f"/api/strategies/{sid}/run").status_code == 200
+    j = wait_job(client)
+    assert j["state"] == "terminado", j
+    res = client.get(f"/api/strategies/{sid}/result").json()
+    assert res["summary"]["all"]["trades"] > 0
+    ch = client.get(f"/api/strategies/{sid}/chart?limit=200").json()
+    assert ch["available"] and {ln["label"] for ln in ch["lines"]} == {"d RSI", "d EMA del RSI"}
+    bad = {**cfg, "timeframe": "4h"}
+    assert client.post("/api/strategies/validate", json={"config": bad}).status_code == 400
