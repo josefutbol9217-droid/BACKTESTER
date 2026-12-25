@@ -162,16 +162,11 @@ def _start(st, prm, levels, lastside, t, price, fills_t, fills_p, fills_q, fills
     if mode == 0:
         b = q * n1
     elif prm[P_OPEN_INIT] == 0.0:
-        # Sin posición inicial: el bot arranca sin posición. En long, los niveles de arriba no tienen
-        # orden hasta que se llena una compra (su venta va un nivel arriba); en short, al revés.
-        # Se modela anulando esos niveles: sus órdenes quedan en precios inalcanzables.
+        # Sin posición inicial: el bot arranca sin posición. En long, las «ventas» de arriba son virtuales
+        # (no hay nada que vender): cuando el precio pasa por ellas no se opera, solo sube el hueco y la
+        # compra queda puesta un nivel debajo del precio. Así lo hace Binance (comprobado con un bot real:
+        # 72 ciclos, igual que Binance). En short, al revés. Ver _segment.
         b = q * n1
-        if mode == 1:
-            for j in range(k + 1, n + 1):
-                levels[j] = np.inf
-        else:
-            for j in range(0, k):
-                levels[j] = -np.inf
     elif mode == 1:
         b = 0.0
     else:
@@ -202,6 +197,8 @@ def _segment(st, prm, levels, lastside, t, a, b, fills_t, fills_p, fills_q, fill
     q = prm[P_Q]
     cross = prm[P_CROSS]
     use_last_stops = prm[P_STOP_MARK] == 0.0
+    mode = int(prm[P_MODE])
+    tiny = q * 1e-9
     if b > a:
         hi = prm[P_STOP_HI]
         while True:
@@ -212,7 +209,12 @@ def _segment(st, prm, levels, lastside, t, a, b, fills_t, fills_p, fills_q, fill
                 st[S_STOPPED] = 2.0
                 st[S_STOP_T] = t
                 return nf
-            if n1 > 0 and s_lvl <= b - cross:
+            if n1 > 0 and s_lvl <= b - cross and mode == 1 and st[S_POS] <= tiny:
+                # long sin posición: venta virtual, el hueco sube con el precio
+                st[S_N1] = n1 - 1
+                st[S_B] -= q
+                lastside[n - n1] = 0
+            elif n1 > 0 and s_lvl <= b - cross:
                 slot = n - n1
                 r = _trade(st, -q, s_lvl, prm[P_MAKER])
                 nf = _record(fills_t, fills_p, fills_q, fills_k, fills_s, fills_r, nf, t, s_lvl, -q, F_GRID, slot, r)
@@ -236,7 +238,12 @@ def _segment(st, prm, levels, lastside, t, a, b, fills_t, fills_p, fills_q, fill
                 st[S_STOPPED] = 1.0
                 st[S_STOP_T] = t
                 return nf
-            if n1 < n and b_lvl >= b + cross:
+            if n1 < n and b_lvl >= b + cross and mode == 2 and st[S_POS] >= -tiny:
+                # short sin posición: compra virtual, el hueco baja con el precio
+                st[S_N1] = n1 + 1
+                st[S_B] += q
+                lastside[n - n1 - 1] = 0
+            elif n1 < n and b_lvl >= b + cross:
                 slot = n - n1 - 1
                 r = _trade(st, q, b_lvl, prm[P_MAKER])
                 nf = _record(fills_t, fills_p, fills_q, fills_k, fills_s, fills_r, nf, t, b_lvl, q, F_GRID, slot, r)

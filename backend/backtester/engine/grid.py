@@ -428,7 +428,7 @@ def run_grid(repo: Repo, cfg: GridConfig, progress=None, cancelled=None) -> dict
 
     st = K.new_state()
     st[K.S_PEAK] = cfg.investment
-    k_levels = levels.copy()  # el núcleo puede anular niveles al arrancar (sin posición inicial)
+    k_levels = levels.copy()
     lastside = np.zeros(cfg.grids, dtype=np.int8)
 
     fund = repo.store.load_range("um", symbol, "funding", start_ms, end_ms)

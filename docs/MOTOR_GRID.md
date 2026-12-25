@@ -22,7 +22,8 @@ Este documento explica, regla por regla, qué hace el motor (`backend/backtester
 - **Dirección:**
   - **Neutral:** empieza sin posición.
   - **Long / short sin posición inicial** (por defecto; es como se usa con Binance): el bot arranca sin posición.
-    - En long pone solo las compras de abajo. Cuando se llena una, pone su venta un nivel arriba. Los niveles de arriba del precio inicial no operan hasta que se llena una compra debajo de ellos.
+    - En long pone solo las compras de abajo. Cuando se llena una, pone su venta un nivel arriba.
+    - Si el precio sube por encima del precio inicial, el hueco (el nivel sin orden) sube con él y cada nivel que queda debajo del precio recibe su compra. Así esos niveles también operan. Comprobado con un bot real de Binance (15-oct-2026: 72 ciclos y +0,79 USDT en Binance; 72 ciclos y +0,81 USDT en el programa). Hasta la v0.9.0 esos niveles quedaban apagados y el programa contaba menos ciclos.
     - En short es al revés.
   - **Long / short con posición inicial** (opción «Abrir posición inicial a mercado»): long compra a mercado (taker) lo que corresponde a las ventas de arriba; short vende a mercado lo que corresponde a las compras de abajo.
 

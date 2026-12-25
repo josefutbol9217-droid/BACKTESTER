@@ -45,10 +45,11 @@ def reference(bars, levels, q, mode, maker, taker, cross, slip, open_init=True):
             n1 = sum(1 for x in orders if x[0] == "sell")
             b = {0: q * n1, 1: 0.0, 2: q * n}[mode]
             if not open_init and mode != 0:
-                # sin posición inicial: en long, las casillas de arriba no tienen orden; en short, las de abajo
+                # sin posición inicial: en long, las casillas de arriba tienen una venta «virtual» (no hay qué
+                # vender): cuando el precio llega, no se opera y la casilla pasa a tener su compra. En short, al revés.
                 b = q * n1
-                orders = [("nada", math.nan) if (mode == 1 and i >= k) or (mode == 2 and i < k) else x
-                          for i, x in enumerate(orders)]
+                orders = [("vsell", levels[i + 1]) if mode == 1 and i >= k else ("vbuy", levels[i]) if mode == 2 and i < k
+                          else x for i, x in enumerate(orders)]
             target = q * n1 - b
             if target:
                 px = p * (1 + slip) if target > 0 else p * (1 - slip)
@@ -58,19 +59,21 @@ def reference(bars, levels, q, mode, maker, taker, cross, slip, open_init=True):
         for a, bb in zip(path[:-1], path[1:]):
             if bb > a:
                 while True:
-                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side == "sell" and px <= bb - cross]
+                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side in ("sell", "vsell") and px <= bb - cross]
                     if not cands:
                         break
                     px, i = min(cands)
-                    fills.append((t, round(px, 10), -q))
+                    if orders[i][0] == "sell":
+                        fills.append((t, round(px, 10), -q))
                     orders[i] = ("buy", levels[i])
             elif bb < a:
                 while True:
-                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side == "buy" and px >= bb + cross]
+                    cands = [(px, i) for i, (side, px) in enumerate(orders) if side in ("buy", "vbuy") and px >= bb + cross]
                     if not cands:
                         break
                     px, i = max(cands)
-                    fills.append((t, round(px, 10), q))
+                    if orders[i][0] == "buy":
+                        fills.append((t, round(px, 10), q))
                     orders[i] = ("sell", levels[i + 1])
         prev = c
     return fills
@@ -384,3 +387,26 @@ def test_matches_binance_short_10x_profit():
     assert e["profit_pct_min"] == 1.52
     assert e["qty_per_grid"] == 255  # Binance: 255 DOGE
     assert e["liquidation"]["binance"]["up"] == pytest.approx(0.06771, abs=2e-5)  # Binance: 0.06771
+
+
+def test_no_initial_position_uses_levels_above_start(tmp_path):
+    """Long sin posición inicial (como el bot real del 15-oct-2026): si el precio sube por encima del inicio y
+    luego oscila allí, Binance pone compras en esos niveles y hace ciclos. Antes el programa los dejaba apagados."""
+    repo = Repo(tmp_path / "d")
+    n = 600
+    k = np.arange(n)
+    c = np.where(k < 100, 0.100, 0.106 + 0.002 * np.sin(k / 7.0))  # sube a 0,106 y oscila ±0,002
+    o = np.concatenate([[0.100], c[:-1]])
+    bars = {"time": T0 + k.astype(np.int64) * 60_000, "open": o, "high": np.maximum(o, c) * 1.0005,
+            "low": np.minimum(o, c) * 0.9995, "close": c, "volume": np.ones(n)}
+    put(repo, "klines_1m", bars)
+    for direction, lo, hi in (("long", 0.095, 0.112), ("short", 0.088, 0.105)):
+        if direction == "short":
+            cs = 0.2 - c  # espejo: baja de 0,100 a 0,094 y oscila
+            os_ = np.concatenate([[0.100], cs[:-1]])
+            put(repo, "klines_1m", {**bars, "open": os_, "close": cs, "high": np.maximum(os_, cs) * 1.0005,
+                                    "low": np.minimum(os_, cs) * 0.9995})
+        cfg = GridConfig(start="2024-01-01", end="2024-01-02", lower=lo, upper=hi, grids=17, direction=direction,
+                         investment=500, leverage=2, open_initial=False, slippage_pct=0.0)
+        s = run_grid(repo, cfg)["summary"]
+        assert s["cycles"] >= 10, (direction, s["cycles"])

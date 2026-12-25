@@ -67,13 +67,13 @@ Cada tramo de tendencia: un bot nuevo de 100 USDT, rango centrado en el precio d
 | A favor, ±30 %, ×2, sin stop | +247 |
 | A favor, ±30 %, ×3, con stop | +146 |
 | A favor, ±30 %, ×2, con stop | +97 |
-| A favor **sin posición inicial** | ≈ 0 (−6 / −9) |
+| A favor **sin posición inicial** | +174 (±50 %) / +57 (±30 % con stop) — antes ≈ 0 por el error del motor corregido en v0.9.1 |
 | Neutral siempre | −78 (×2) / −118 (×3) |
 | En contra de la tendencia | −256 (×2) / −384 (×3) |
 
 - Grid short en tendencia bajista: ganó los 7 tramos. Grid long en alcista: 4 de 6 ganadores.
 - Desde diciembre 2024: +129 USDT en 9 tramos.
-- **La posición inicial es imprescindible** en este uso (sin ella, un grid short en plena caída casi no opera).
+- **La posición inicial ayuda mucho** (+357 con ella vs +174 sin ella, ±50 % ×2, salida por invalidación del precio).
 - Riesgo: el tramo alcista 2021–2024 tuvo −80 % en contra; con ×3 o rango estrecho se habría liquidado.
 
 ### 3.3 Operar la tendencia del diario directamente (swing)
@@ -150,29 +150,34 @@ En el programa: indicador «Divergencias del RSI», opción «Fin de la tendenci
 
 ### 3.7 Grid estrecho de un día con apalancamiento alto (el bot real del 15-oct-2026) — probado el 25-dic-2026
 
-Bot real del usuario: long, 0,07631–0,08113 (rango 6 %), 24 grids geométricos, 11 USDT ×15, 8 h 6 min → **+0,79 USDT
-(+7,3 %)**, 72 ciclos. El backtest con datos de 1 segundo da +0,64 USDT con 56 ciclos (ganancia del grid 0,76 vs 0,82
-real): el programa reproduce este tipo de bot con un error de ≈10 %, algo por debajo de la realidad.
+Bot real del usuario: long, 0,07631–0,08113 (rango 6 %), 24 grids geométricos, 11 USDT ×15, sin posición inicial,
+08:54 → 17:00 UTC (hora del celular: UTC−5) → **+0,79 USDT (+7,3 %)**, 72 trades coincidentes.
 
-**El mismo bot, arrancado cada día** (100 USDT, 24 grids geométricos, 24 h, sin posición inicial). Datos de 1 segundo,
-2025-01 → 2026-11 (698 días); 2021–2024 con velas de 1 minuto da lo mismo:
+**Corrección del motor (v0.9.1):** el programa daba 59 ciclos. Comparando operación por operación con los datos de
+Binance (aggTrades) se encontró la causa: sin posición inicial, el motor dejaba apagados los niveles por encima del
+precio de inicio, y Binance los usa (el hueco sube con el precio). Corregido: **72 ciclos y +0,81 USDT**, igual que
+Binance. Los datos de 1 segundo no pierden nada frente a las operaciones una por una; las velas de 1 minuto pierden
+≈7 % de los ciclos en este tipo de grid estrecho.
 
-| Bot | Media por día | Días ≥ +5 % | Días ≤ −10 % | Peor día | Liquidado |
-|---|---|---|---|---|---|
-| Rango 6 %, ×15, long siempre | −1,47 % | 15 % | 13 % | −100 % | 3 |
-| Rango 6 %, ×15, neutral | −2,85 % | 32 % | 22 % | −100 % | 4 |
-| Rango 6 %, ×15, a favor de la tendencia | −0,68 % | 14 % | 10 % | −74 % | 0 |
-| Rango 12 %, ×15, a favor de la tendencia | −0,03 % | 7 % | 4 % | −66 % | 0 |
-| Rango 12 %, ×5, a favor de la tendencia | −0,01 % | 0 % | 2 % | −22 % | 0 |
+**El mismo bot, arrancado cada día** (motor corregido; 100 USDT, 24 grids geométricos, 24 h, sin posición inicial;
+2021–24 con velas de 1 min, 2025–26 con datos de 1 s):
 
-- La **mediana es positiva** (+0,9 % con ×15: la mitad de los días gana algo), pero los días en que el precio sale del
-  rango pierden más de lo que ganan los días buenos. Un día de +7 % ocurre ≈1 de cada 7; uno de −10 % o peor, ≈1 de 8.
-- Stop a 1 % fuera del rango: limita el peor día (−14 %), pero la media sigue negativa.
+| Bot | Media por día (2021–24 / 2025–26) | Días ≥ +5 % | Días ≤ −10 % | Liquidado (de 2100 días) |
+|---|---|---|---|---|
+| Rango 6 %, ×15, long siempre (como el real) | −4,4 % / −3,8 % | 28–36 % | 19–21 % | 80 |
+| Rango 6 %, ×15, a favor de la tendencia | −3,1 % / −2,1 % | 28–37 % | 16–18 % | 55 |
+| Rango 12 %, ×15, a favor de la tendencia | −0,9 % / −0,6 % | 18–29 % | 8–12 % | 31 |
+| Rango 12 %, ×5, a favor de la tendencia | −0,3 % / −0,1 % | 1–7 % | 3–5 % | 3 |
+
+- La **mediana es positiva** (+2 a +3 % por día a ×15): más de la mitad de los días gana, y 1 de cada 3–4 saca +5 %.
+  Pero los días en que el precio se va del rango (1 de cada 5–8) se pierde mucho más, y a ×15 hay liquidaciones.
+- Un stop a 1 % fuera del rango no lo arregla (la media sigue negativa; peor día −40 %).
 - A favor de la tendencia del diario siempre es mejor que neutral o siempre long.
 - **Filtro posible (falta confirmar):** arrancar solo si el día anterior se movió < 1,8 %, a favor de la tendencia,
-  rango 12 % ×15 → +0,18 %/día (2021–24) y +0,62 %/día (2025–26), 2,5 bots por semana, sin liquidaciones, peor −48 %.
-  Con < 1,0 % o < 2,5 % el resultado cambia mucho: frágil, probablemente casualidad.
-- **Conclusión:** +7–10 % en un día con un grid ×15 es posible, pero no repetible: en promedio no gana.
+  rango 12 % ×5 → +0,14 %/día (2021–24) y +0,18 %/día (2025–26), sin liquidaciones, peor día −22 %.
+  Con ×15: +0,30 / +0,26 %/día pero con liquidaciones.
+- **Conclusión:** +7–10 % en un día con un grid ×15 pasa seguido, pero en promedio no gana: el problema son los días
+  de ruptura. Hace falta una regla para no arrancar (o salir) en esos días.
 
 ## 4. Lo que NO funciona (no volver a probar igual)
 
