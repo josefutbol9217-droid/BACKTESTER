@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 25 de diciembre de 2026 (grid que sigue la tendencia).
+Última actualización: 25 de diciembre de 2026 (stop loss y RSI de 5 min).
 
 ## 1. Objetivo y reglas del juego
 
@@ -221,6 +221,47 @@ mayo-2021 → nov-2026, con posición inicial, ≈1 % entre niveles, motor corre
 - **×2 no es seguro:** ±10 % sobrevive pero ±15 % y ±20 % se liquidan en el short de mayo-2021 (el precio subió
   +49 % en contra). El resultado de ×2 depende de la suerte.
 - Los tramos perdedores son los alcistas falsos de 2021-22 (−3 % a −13 % cada uno con ×1).
+
+### 3.10 Stop loss para usar apalancamiento — probado el 25-dic-2026
+
+**Grid que sigue la tendencia** (3.9) con stop por fuera del borde en contra (2/5/10/20 %) y reapertura centrada:
+empeora todo. ×2 da entre −54 % y +209 % (sin stop ×1: +819 %); ×3, ×5 y ×10 terminan casi en 0 en todas las
+combinaciones. El stop corta el bot en cada vaivén y reabre más arriba / abajo: acumula pérdidas.
+
+**Swing diario** (RSI 28 + EMA 200, cierres, fin por invalidación) con stop loss y reentrada al día siguiente:
+
+| | Total | 2021–24 / 2025–26 | Caída máx. |
+|---|---|---|---|
+| **×1 sin stop** | **+2630 %** | +454 % / +404 % | 75 % |
+| ×1 SL 5–30 % | +1354 % a +1950 % | | 75–77 % |
+| ×2 sin stop | liquidado (mayo-2021) | | |
+| ×2 SL 5 % | +3695 % | +204 % / +1219 % | **94 %** |
+| ×3 SL 5 % | +2804 % | +20 % / +2518 % | 99 % |
+| ×5 y ×10 con cualquier SL | ≈ −99 / −100 % | (2025–26 sí multiplica) | 100 % |
+
+- El stop permite usar ×2 sin liquidarse, pero con caídas del 94 %: casi igual que perderlo todo.
+- Con ×3 o más, 2021–2024 se come todo el capital. Lo de 2025–26 (+2500 % a +5300 %) es un periodo favorable.
+- Conclusión: con esta señal, lo sano es ×1 (o ×2 con una parte pequeña del capital).
+
+### 3.11 RSI de 5 min en extremos, filtrado por los RSI mayores — probado el 25-dic-2026
+
+Patrón observado por el usuario: cuando el RSI de 5 min llega a 30 rebota, y a 70 baja; cuando no pasa es porque
+mandan los RSI de 30 min / 1 h. Prueba: long si RSI 5m < 25/30 y el filtro mayor es alcista; sale con RSI > 50/70;
+short al revés. RSI 14 y 28, SL no / 2 %, 100 % del capital ×1, comisiones reales (144 combinaciones).
+
+| Filtro | Ganan en los dos periodos | Mediana 2021–24 / 2025–26 |
+|---|---|---|
+| Ninguno | 0 de 16 | −92 % / −83 % |
+| RSI 30m > 50 | 0 de 16 | −12 % / −11 % |
+| RSI 30m y 1h > 50 | 0 de 16 | −3 % / −15 % |
+| RSI 30m sobre su EMA 200 | 2 de 16 (+31 % / +3 %, 0,1 op/semana) | −25 % / −15 % |
+| RSI 1h / 4h, tendencia de divergencias 30m / 1h | 0 de 16 | −20 a −62 % / −31 a −57 % |
+
+- **La intuición se confirma en parte:** filtrar por el RSI mayor reduce mucho las pérdidas (−92 % → −3 / −15 %).
+  Pero no alcanza para ganar: los rebotes del RSI de 5 min son pequeños y las comisiones se los comen.
+- Aciertos ≈ 60 % en todas las versiones: el rebote ocurre seguido, pero los fallos pierden más que los aciertos.
+- Muchas versiones ganan en 2021–24 y pierden en 2025–26: DOGE cambió de comportamiento.
+- Falta probar: usar estos momentos para **arrancar un grid** (no una orden única), con salida en el borde a favor.
 
 ## 4. Lo que NO funciona (no volver a probar igual)
 
