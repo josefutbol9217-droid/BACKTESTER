@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 25 de diciembre de 2026 (divergencia con cierres).
+Última actualización: 25 de diciembre de 2026 (grid que sigue la tendencia).
 
 ## 1. Objetivo y reglas del juego
 
@@ -193,6 +193,34 @@ indicador compara los **cierres** (opción «Precio de la divergencia»; «Mecha
 - Situación a 21-dic-2026: tendencia bajista (desde 8-oct). Con cierres aparece una **divergencia alcista nueva**
   (cierres del 5-dic y 16-dic, confirmada el 21-dic) además de la del 14→20-nov; falta que el RSI 28 (39,4) cruce
   su EMA 200 (42,7) hacia arriba.
+
+### 3.9 Grid que sigue la tendencia todo el tiempo, reabriendo en el borde — probado el 25-dic-2026
+
+Idea del usuario: en cada tramo de tendencia del diario (RSI 28 + EMA 200, cierres, fin por invalidación del precio)
+un grid en la dirección de la tendencia; cuando el precio llega a un borde, el bot se detiene y se vuelve a abrir
+centrado en el precio; al cambiar la tendencia se cierra y se abre el contrario. Capital compuesto desde 100 USDT,
+mayo-2021 → nov-2026, con posición inicial, ≈1 % entre niveles, motor corregido (v0.9.1).
+
+| Versión | Capital final | 2021–24 / 2025–26 | Bots ganadores | Caída máx. |
+|---|---|---|---|---|
+| **±10 %, ×1, se detiene solo en el borde a favor** | **919 USDT (+819 %)** | +237 % / +173 % | **84 %** (de 101) | ≈59 % |
+| ±5 %, ×1, borde a favor | 614 (+514 %) | +193 % / +110 % | **90 %** (de 173) | ≈50 % |
+| ±15 %, ×1, borde a favor | 896 (+796 %) | +197 % / +201 % | 81 % | ≈72 % |
+| ±20 %, ×1, borde a favor | 725 (+625 %) | +228 % / +121 % | 75 % | ≈69 % |
+| ±10 %, ×2, borde a favor | 5145 (+5045 %) | +716 % / +530 % | 84 % | ≈93 % |
+| ±15 % o ±20 %, ×2, borde a favor | **liquidado** en mayo-2021 | | | |
+| Se detiene en los **dos** bordes (±10–50 %, ×1) | +92 % a +249 % | | 57–67 % | |
+| Swing ×1 con la misma señal (referencia, 3.8) | 2730 (+2630 %) | | 55 % de las operaciones | ≈75 % |
+
+- **«Borde a favor»:** en long el bot se detiene y reabre solo cuando el precio sale por arriba (ganancia hecha);
+  si sale por abajo, sigue con su posición hasta que vuelva o cambie la tendencia. En short, al revés.
+  Detenerse también en el borde en contra pierde: en tendencias con vaivenes (2021) cierra pérdidas una y otra vez.
+- Con ×1 gana en **todas** las anchuras de rango y en los dos periodos, y **8–9 de cada 10 bots ganan** (meta del 80 %).
+- Gana menos que el swing ×1 (+819 % vs +2630 %) porque en la tendencia va vendiendo por el camino, pero con menos
+  caída y muchos más aciertos por operación.
+- **×2 no es seguro:** ±10 % sobrevive pero ±15 % y ±20 % se liquidan en el short de mayo-2021 (el precio subió
+  +49 % en contra). El resultado de ×2 depende de la suerte.
+- Los tramos perdedores son los alcistas falsos de 2021-22 (−3 % a −13 % cada uno con ×1).
 
 ## 4. Lo que NO funciona (no volver a probar igual)
 
