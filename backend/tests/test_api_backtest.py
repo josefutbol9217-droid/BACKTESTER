@@ -218,9 +218,11 @@ def test_divergences_on_chart_and_strategy_with_higher_timeframe(client):
     assert ev["divergences"] and ev["trends"]
     d = ev["divergences"][-1]
     assert d["side"] in ("alcista", "bajista") and d["a"] < d["b"] < d["at"] < 800
-    close = r["low"] if d["side"] == "alcista" else r["high"]
-    if d["a"] >= 0:
-        assert d["pa"] == close[d["a"]] and d["pb"] == close[d["b"]]
+    close = r["close"]  # por defecto la divergencia compara cierres, no mechas
+    for d in ev["divergences"]:
+        if d["a"] >= 0:
+            assert d["pa"] == close[d["a"]] and d["pb"] == close[d["b"]]
+            assert (d["pb"] < d["pa"]) if d["side"] == "alcista" else (d["pb"] > d["pa"])
     trend = ind["lines"][2]["values"]
     t = ev["trends"][-1]
     assert trend[t["at"]] == (1 if t["side"] == "alcista" else -1)

@@ -94,3 +94,19 @@ def test_exit_modes_end_the_trend():
     tc, _, _, evc = ta.rsi_divergences(h, lo, r, m, pivot=3, max_range=60, wait=40, exit_mode=1)
     fin = next(e for e in evc if e[0] == 3)[2]
     assert r[fin] < m[fin] and tc[fin] == 0 and tc[-1] == 0
+
+
+def test_price_source_close_vs_wicks():
+    """Con el mismo RSI: si la mecha del 2.º mínimo baja más pero su cierre no, solo «mechas» ve la divergencia."""
+    c, h, lo = _series()
+    r = ta.rsi(c, 7)
+    m = ta.ema(r, 20)
+    ev = _run(c, h, lo)[3]
+    up = next(e for e in ev if e[0] == 1)
+    a, b = int(up[1]), int(up[2])
+    close = c.copy()
+    close[b] = c[a] + 0.01  # el cierre del 2.º mínimo queda por encima del primero
+    _, _, _, ev_w = ta.rsi_divergences(h, lo, r, m, pivot=3, max_range=60, wait=40)
+    _, _, _, ev_c = ta.rsi_divergences(close, close, r, m, pivot=3, max_range=60, wait=40)
+    assert any(e[0] == 1 and e[1] == a and e[2] == b for e in ev_w)
+    assert not any(e[0] == 1 and e[1] == a and e[2] == b for e in ev_c)

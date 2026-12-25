@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 25 de diciembre de 2026 (grid de un día ×15).
+Última actualización: 25 de diciembre de 2026 (divergencia con cierres).
 
 ## 1. Objetivo y reglas del juego
 
@@ -178,6 +178,21 @@ Binance. Los datos de 1 segundo no pierden nada frente a las operaciones una por
   Con ×15: +0,30 / +0,26 %/día pero con liquidaciones.
 - **Conclusión:** +7–10 % en un día con un grid ×15 pasa seguido, pero en promedio no gana: el problema son los días
   de ruptura. Hace falta una regla para no arrancar (o salir) en esos días.
+
+### 3.8 Divergencia con el precio de cierre en vez de las mechas — probado el 25-dic-2026
+
+Observación del usuario: comparar las mechas (mínimo / máximo) genera divergencias falsas. Desde la v0.9.2 el
+indicador compara los **cierres** (opción «Precio de la divergencia»; «Mechas» deja el cálculo anterior).
+
+- Diario, RSI 28 + EMA 200: 11 cambios de tendencia en vez de 13. Desaparecen dos falsos de 2025 (bajista del
+  30-may y alcista del 7-sep); el primer bajista llega antes (23-mar-2021 en vez del 12-may).
+- Swing diario ×1, fin «solo con la señal contraria»: **mejora en las 9 de 9 combinaciones** RSI 21/24/28 × EMA
+  150/200/250 (RSI 28/EMA 200: +918 % → **+1343 %**, aciertos 77 % → 82 %; comprobación 2025-26 +183 % → +294 %).
+- Con fin por invalidación del precio: mejora en 8 de 9 (RSI 28/EMA 200: +2319 % → **+2630 %**, comprobación
+  +334 % → +404 %; RSI 21/EMA 200: +3646 %).
+- Situación a 21-dic-2026: tendencia bajista (desde 8-oct). Con cierres aparece una **divergencia alcista nueva**
+  (cierres del 5-dic y 16-dic, confirmada el 21-dic) además de la del 14→20-nov; falta que el RSI 28 (39,4) cruce
+  su EMA 200 (42,7) hacia arriba.
 
 ## 4. Lo que NO funciona (no volver a probar igual)
 

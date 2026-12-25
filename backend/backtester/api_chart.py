@@ -79,7 +79,7 @@ def chart_data(body: ChartIn):
                 rows = [{"key": key, "label": label, "values": _clean(lines[key][k:])}
                         for key, label in active_lines(ind)]
                 if "_eventos" in lines:
-                    events = _div_events(lines, bars, k)
+                    events = _div_events(lines, bars, k, (ind.get("params") or {}).get("price_source", "cierre") == "mechas")
             else:
                 rows = []
                 for htf in tfs:
@@ -98,7 +98,7 @@ def chart_data(body: ChartIn):
             "indicators": out_inds}
 
 
-def _div_events(lines: dict, bars: dict, k: int) -> dict:
+def _div_events(lines: dict, bars: dict, k: int, mechas: bool = False) -> dict:
     """Divergencias y cambios de tendencia visibles, con índices de vela contados desde la primera vela enviada."""
     r = lines["valor"]
     divs, trends = [], []
@@ -106,7 +106,7 @@ def _div_events(lines: dict, bars: dict, k: int) -> dict:
         if abs(kind) == 1:
             if b < k:
                 continue
-            col = "low" if kind > 0 else "high"
+            col = ("low" if kind > 0 else "high") if mechas else "close"
             divs.append({"side": "alcista" if kind > 0 else "bajista", "a": a - k, "b": b - k, "at": at - k,
                          "ra": round(float(r[a]), 4), "rb": round(float(r[b]), 4),
                          "pa": float(bars[col][a]), "pb": float(bars[col][b])})
