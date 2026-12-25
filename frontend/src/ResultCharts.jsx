@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts'
 import { getJSON } from './api.js'
+import { assetOf, priceFormat } from './symbols.jsx'
 
 export const THEME = {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: 12 },
@@ -30,7 +31,7 @@ export function PriceWithGrid({ result }) {
     const [t, sec] = pickTf(s.end_time - s.start_time)
     setTf(t)
     const limit = Math.min(20000, Math.ceil((s.end_time - s.start_time) / sec) + 3)
-    getJSON(`/api/candles?tf=${t}&end=${s.end_time + sec}&limit=${limit}`).then(setCandles).catch(() => setCandles(null))
+    getJSON(`/api/candles?tf=${t}&symbol=${cfg.symbol || 'DOGEUSDT'}&end=${s.end_time + sec}&limit=${limit}`).then(setCandles).catch(() => setCandles(null))
   }, [result])
 
   useEffect(() => {
@@ -38,7 +39,7 @@ export function PriceWithGrid({ result }) {
     const chart = createChart(box.current, { ...THEME, autoSize: true })
     const series = chart.addCandlestickSeries({
       upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645',
-      priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
+      priceFormat: priceFormat(cfg.symbol),
     })
     series.setData(candles.time.map((t, i) => ({ time: t, open: candles.open[i], high: candles.high[i], low: candles.low[i], close: candles.close[i] })))
     const levels = result.levels
@@ -69,7 +70,7 @@ export function PriceWithGrid({ result }) {
   if (candles && !candles.available) return <p className="muted small">No hay velas para dibujar este periodo.</p>
   return (
     <div>
-      <p className="muted small">Precio de DOGE en el periodo (velas de {tf}) con los niveles del grid{result.levels.length > 101 ? ' (solo los extremos: hay demasiados niveles para dibujarlos todos)' : ''}.</p>
+      <p className="muted small">Precio de {assetOf(result.config?.symbol)} en el periodo (velas de {tf}) con los niveles del grid{result.levels.length > 101 ? ' (solo los extremos: hay demasiados niveles para dibujarlos todos)' : ''}.</p>
       <div ref={box} className="chart-box" />
     </div>
   )
@@ -106,7 +107,7 @@ export function EquityCharts({ result }) {
   }, [result])
   return (
     <div>
-      <p className="muted small">Capital (USDT): incluye la ganancia o pérdida de la posición abierta.{result.equity.buy_hold ? ' La línea amarilla punteada es «comprar y mantener» DOGE sin apalancamiento.' : ''}</p>
+      <p className="muted small">Capital (USDT): incluye la ganancia o pérdida de la posición abierta.{result.equity.buy_hold ? ` La línea amarilla punteada es «comprar y mantener» ${assetOf(result.config?.symbol)} sin apalancamiento.` : ''}</p>
       <div ref={box} className="chart-box" />
       <p className="muted small">Drawdown (% de caída desde el máximo anterior)</p>
       <div ref={box2} className="chart-box short" />
@@ -136,17 +137,17 @@ export function GridBoxChart({ cfg, levels, liq, startPrice }) {
     setTf(t)
     const limit = Math.min(20000, Math.ceil((to - from) / sec) + 3)
     const timer = setTimeout(() => {
-      getJSON(`/api/candles?tf=${t}&end=${to}&limit=${limit}`).then(setCandles).catch(() => setCandles({ available: false }))
+      getJSON(`/api/candles?tf=${t}&symbol=${cfg.symbol || 'DOGEUSDT'}&end=${to}&limit=${limit}`).then(setCandles).catch(() => setCandles({ available: false }))
     }, 250)
     return () => clearTimeout(timer)
-  }, [cfg.start, cfg.end])
+  }, [cfg.start, cfg.end, cfg.symbol])
 
   const key = JSON.stringify([levels?.length, levels?.[0], levels?.[levels.length - 1], cfg.stop_low, cfg.stop_high, cfg.trigger_price,
     liq?.down?.price, liq?.up?.price, startPrice])
   useEffect(() => {
     if (!candles?.available || !levels?.length) return
     const chart = createChart(box.current, { ...THEME, autoSize: true, timeScale: { ...THEME.timeScale, rightOffset: 12 } })
-    const fmt = { type: 'price', precision: 5, minMove: 0.00001 }
+    const fmt = priceFormat(cfg.symbol)
     const series = chart.addCandlestickSeries({
       upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645', priceFormat: fmt,
     })

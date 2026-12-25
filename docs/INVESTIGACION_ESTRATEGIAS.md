@@ -300,5 +300,9 @@ short al revés. RSI 14 y 28, SL no / 2 %, 100 % del capital ×1, comisiones rea
 2. ~~Salida más rápida de la tendencia~~ → probado (sección 3.6): el cruce de la EMA en contra no sirve; la
    **invalidación por precio** mejora todo. Falta un stop para el swing que permita ×2.
 3. **Modo de grid «según la tendencia del diario»** en el programa: cambia solo entre long y short.
-4. **Periodo del RSI por moneda:** comprobar BTC con 42 (hay que descargar sus datos) y buscar el de cada moneda.
+4. **Periodo del RSI por moneda:** comprobar BTC con 42 y buscar el de cada moneda. Desde v0.10.0 el programa
+   descarga 12 monedas de futuros (DOGE, BTC, ETH, SOL, XRP, BNB, ADA, LINK, AVAX, LTC, BCH, TRX), todas con datos
+   desde 2020. Criterios de elección en el README («Monedas»). Siguiente paso: repetir en cada una las pruebas de
+   las secciones 3.1, 3.3 y 3.9 (tendencia diaria, swing y grid a favor de la tendencia). Una estrategia que solo
+   funciona en DOGE probablemente está sobreajustada.
 5. Combinar: grid a favor de la tendencia + RSI de 1m para los pánicos (son independientes).

@@ -6,6 +6,7 @@ import DataView from './DataView.jsx'
 import SettingsView from './SettingsView.jsx'
 import DemoView from './DemoView.jsx'
 import { getJSON, sendJSON, startHeartbeat } from './api.js'
+import { SymbolSelect } from './symbols.jsx'
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1D']
 const TABS = [['chart', 'Gráfico'], ['bots', 'Bots de grid'], ['strategies', 'Estrategias'], ['demo', 'Cuenta demo'], ['data', 'Datos'], ['settings', 'Configuración']]
@@ -36,7 +37,7 @@ function Diagnostics({ diag, onClose }) {
   )
 }
 
-function ChartView({ tf, version, goData, picker, setPicker }) {
+function ChartView({ symbol, tf, version, goData, picker, setPicker }) {
   const [res, setRes] = useState(null)
   const [error, setError] = useState(null)
   const [catalog, setCatalog] = useState(null)
@@ -55,13 +56,14 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
     if (!layout) return
     let cancel = false
     setError(null)
-    const body = { tf, limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
+    setRes(null)
+    const body = { symbol, tf, limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
     sendJSON('/api/chart/data', 'POST', body)
       .then((r) => (r.available && r.time.length ? r : sendJSON('/api/chart/data', 'POST', { ...body, demo: true })))
       .then((r) => { if (!cancel) setRes(r) })
       .catch((e) => !cancel && setError(e.message))
     return () => { cancel = true }
-  }, [tf, version, calcKey])
+  }, [symbol, tf, version, calcKey])
 
   // al llegar al borde izquierdo se cargan velas más antiguas (como TradingView)
   const loading = useRef(false)
@@ -69,7 +71,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
     if (loading.current || !res?.time?.length || res.demo || res.noMore || res.time.length >= 60000) return
     loading.current = true
     try {
-      const body = { tf: res.tf, end: res.time[0], limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
+      const body = { symbol, tf: res.tf, end: res.time[0], limit: 5000, indicators: layout.indicators.map(({ id, type, params, tfs }) => ({ id, type, params, tfs: tfs ?? [] })) }
       const old = await sendJSON('/api/chart/data', 'POST', body)
       setRes((cur) => {
         if (cur !== res) return cur
@@ -87,7 +89,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
       })
     } catch { /* se reintenta al volver a mover el gráfico */ }
     loading.current = false
-  }, [res, layout])
+  }, [res, layout, symbol])
 
   const save = (lay) => {
     setLayout(lay)
@@ -95,7 +97,10 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
     saveTimer.current = setTimeout(() => sendJSON('/api/chart/layout', 'PUT', { layout: lay }).catch((e) => setError(e.message)), 400)
   }
   const change = (indicators) => save({ ...layout, indicators })
-  const changeDrawings = (drawings) => save({ ...layout, drawings })
+  // los dibujos se guardan por moneda (los de DOGE en «drawings», como antes)
+  const isDoge = symbol === 'DOGEUSDT'
+  const shownLayout = layout && (isDoge ? layout : { ...layout, drawings: layout.drawings_by?.[symbol] ?? [] })
+  const changeDrawings = (drawings) => save(isDoge ? { ...layout, drawings } : { ...layout, drawings_by: { ...(layout.drawings_by ?? {}), [symbol]: drawings } })
   const add = (type) => {
     if (layout.indicators.length >= 12) { setError('Como mucho 12 indicadores en el gráfico'); return }
     const ind = newIndicator(type, catalog, layout.indicators)
@@ -104,7 +109,7 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
   }
   return (
     <>
-      <Chart data={res} layout={layout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} onDrawings={changeDrawings} />
+      <Chart key={symbol} data={res} layout={shownLayout} catalog={catalog} onChange={change} onEdit={setEditing} onNeedMore={loadMore} onDrawings={changeDrawings} />
       {picker && catalog && <IndicatorPicker catalog={catalog} onPick={add} onClose={() => setPicker(false)} />}
       {editing && catalog && (
         <IndicatorSettings ind={editing} catalog={catalog} timeframes={TIMEFRAMES} chartTf={tf} onClose={() => setEditing(null)}
@@ -123,6 +128,8 @@ function ChartView({ tf, version, goData, picker, setPicker }) {
 
 export default function App() {
   const [tab, setTab] = useState('chart')
+  const [symbol, setSymbolState] = useState(() => localStorage.getItem('moneda') || 'DOGEUSDT')
+  const setSymbol = (s) => { setSymbolState(s); localStorage.setItem('moneda', s) }
   const [tf, setTf] = useState('5m')
   const [diag, setDiag] = useState(null)
   const [showDiag, setShowDiag] = useState(false)
@@ -139,7 +146,10 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
-        <span className="symbol">DOGEUSDT <small>Futuros perp.</small></span>
+        <span className="symbol">
+          {['chart', 'data'].includes(tab) ? <SymbolSelect className="symbol-select" value={symbol} onChange={setSymbol} /> : <span>Futuros USDⓈ-M</span>}
+          <small>Futuros perp.</small>
+        </span>
         <nav className="tabs">
           {TABS.map(([k, label]) => <button key={k} className={tab === k ? 'active' : ''} onClick={() => setTab(k)}>{label}</button>)}
         </nav>
@@ -155,11 +165,11 @@ export default function App() {
         <span className="ver">v{diag?.app_version ?? ''}</span>
       </header>
       <main className="main">
-        {tab === 'chart' && <ChartView tf={tf} version={version} goData={() => setTab('data')} picker={picker} setPicker={setPicker} />}
-        {tab === 'bots' && <BotsView />}
-        {tab === 'strategies' && <StrategiesView />}
+        {tab === 'chart' && <ChartView symbol={symbol} tf={tf} version={version} goData={() => setTab('data')} picker={picker} setPicker={setPicker} />}
+        {tab === 'bots' && <BotsView symbol={symbol} />}
+        {tab === 'strategies' && <StrategiesView symbol={symbol} />}
         {tab === 'demo' && <DemoView />}
-        {tab === 'data' && <DataView onDataChanged={bump} />}
+        {tab === 'data' && <DataView symbol={symbol} onPick={setSymbol} onDataChanged={bump} />}
         {tab === 'settings' && <SettingsView diag={diag} onSaved={bump} />}
         {showDiag && <Diagnostics diag={diag} onClose={() => setShowDiag(false)} />}
       </main>

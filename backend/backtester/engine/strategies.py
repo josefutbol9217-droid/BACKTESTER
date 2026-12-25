@@ -36,7 +36,7 @@ def list_strategies() -> list[dict]:
                 last = json.loads(res.read_text(encoding="utf-8")).get("summary")
             except (OSError, ValueError):
                 pass
-        out.append({"id": s["id"], "name": s["config"].get("name"), "timeframe": s["config"].get("timeframe"),
+        out.append({"id": s["id"], "name": s["config"].get("name"), "symbol": s["config"].get("symbol", "DOGEUSDT"), "timeframe": s["config"].get("timeframe"),
                     "updated": s.get("updated"),
                     "last": None if last is None else {k: last.get(k) for k in ("pnl_pct", "pnl", "profitable")}})
     out.sort(key=lambda b: b.get("updated") or 0, reverse=True)

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
 import { Field, NumInput, Stat } from './BotsView.jsx'
 import { getJSON, sendJSON } from './api.js'
+import { priceDecimals } from './symbols.jsx'
 
-const n5 = (v) => (v == null ? '—' : Number(v).toFixed(5))
 const n2 = (v) => (v == null ? '—' : Number(v).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 const STATE = { corriendo: 'Corriendo', reintentando: 'Reintentando conexión', detenido: 'Detenido' }
 
@@ -68,12 +68,15 @@ export default function DemoView() {
   const [busy, setBusy] = useState(false)
 
   const loadCfg = () => getJSON('/api/demo/config').then(setCfg).catch(() => {})
-  const loadAcct = () => getJSON('/api/demo/account').then(setAcct).catch((e) => setAcct({ error: e.message }))
+  // moneda: la de la estrategia que corre, o la de la estrategia elegida
+  const sym = (st && st.state !== 'detenido' && st.symbol) || scfg?.symbol || 'DOGEUSDT'
+  const n5 = (v) => (v == null ? '—' : Number(v).toFixed(priceDecimals(sym)))
+  const loadAcct = () => getJSON(`/api/demo/account?symbol=${sym}`).then(setAcct).catch((e) => setAcct({ error: e.message }))
   useEffect(() => {
     loadCfg()
     getJSON('/api/strategies').then((l) => { setList(l); if (l[0]) setSid((s) => s || l[0].id) }).catch(() => {})
   }, [])
-  useEffect(() => { if (cfg?.has_keys) loadAcct() }, [cfg])
+  useEffect(() => { if (cfg?.has_keys) loadAcct() }, [cfg, sym])
   // al elegir la estrategia se toman su capital y su apalancamiento (Binance solo acepta enteros)
   useEffect(() => {
     if (!sid) return
@@ -100,7 +103,7 @@ export default function DemoView() {
   }
   const start = () => act(() => sendJSON('/api/demo/start', 'POST',
     { strategy_id: sid, margin, leverage: lev, capital: mode === 'estrategia' ? capital : null }))
-  const sizeTxt = scfg ? (scfg.size_mode === 'pct' ? `${scfg.size_value} % del capital` : scfg.size_mode === 'usdt' ? `${scfg.size_value} USDT de margen` : `${scfg.size_value} DOGE`) : '—'
+  const sizeTxt = scfg ? (scfg.size_mode === 'pct' ? `${scfg.size_value} % del capital` : scfg.size_mode === 'usdt' ? `${scfg.size_value} USDT de margen` : `${scfg.size_value} ${sym.replace(/USDT$/, '')}`) : '—'
   const entryM = scfg ? (scfg.size_mode === 'pct' ? capital * scfg.size_value / 100 : scfg.size_mode === 'usdt' ? scfg.size_value : null) : null
   const nSteps = scfg?.dca_steps?.length ?? 0
   const levNotInt = scfg && Math.round(scfg.leverage) !== Number(scfg.leverage)
@@ -109,8 +112,8 @@ export default function DemoView() {
     act(() => sendJSON('/api/demo/stop', 'POST', { close }))
   }
   const closePos = () => {
-    if (!window.confirm('¿Cerrar a mercado la posición de DOGEUSDT en la cuenta demo?')) return
-    act(() => sendJSON('/api/demo/close-position', 'POST'))
+    if (!window.confirm(`¿Cerrar a mercado la posición de ${sym} en la cuenta demo?`)) return
+    act(() => sendJSON(`/api/demo/close-position?symbol=${sym}`, 'POST'))
   }
 
   const pos = st?.position
@@ -167,7 +170,7 @@ export default function DemoView() {
             : 'Sin recompras.'}</p>
         )}
         {levNotInt && <p className="warn small">La estrategia usa ×{scfg.leverage} y Binance solo acepta apalancamientos enteros: aquí se usará ×{lev}.</p>}
-        <p className="muted small">Binance exige al menos 5 USDT de posición (margen × apalancamiento). El stop loss, take profit y trailing de la estrategia los vigila el programa cada 5 segundos y cierran a mercado.</p>
+        <p className="muted small">Binance exige un mínimo de posición (margen × apalancamiento): 5 USDT en casi todas las monedas, 20 en ETH y 100 en BTC. El stop loss, take profit y trailing de la estrategia los vigila el programa cada 5 segundos y cierran a mercado.</p>
         <div className="row gap">
           {!running ? (
             <button className="btn primary" disabled={busy || !cfg?.has_keys || !sid} onClick={start}>▶ Arrancar en la cuenta demo</button>
@@ -190,7 +193,7 @@ export default function DemoView() {
         {st?.message && <p className="neg small">{st.message}</p>}
         <div className="stats-grid">
           <Stat label="Saldo demo (USDT)" value={acct?.account ? n2(acct.account.balance) : '—'} sub={acct?.account ? `disponible ${n2(acct.account.available)}` : acct?.error} />
-          <Stat label="Precio DOGEUSDT" value={n5(st?.price ?? acct?.price)} />
+           <Stat label={`Precio ${sym}`} value={n5(st?.price ?? acct?.price)} />
           <Stat label="Posición" value={pos?.side ? `${pos.side > 0 ? 'LONG' : 'SHORT'} ${pos.qty}` : (acct?.position?.qty ? `${acct.position.qty} (sin bot)` : 'Sin posición')}
             cls={pos?.side > 0 ? 'ok' : pos?.side < 0 ? 'neg' : ''} sub={pos?.entry ? `entrada ${n5(pos.entry)}` : null} />
           <Stat label="Ganancia sin realizar" value={st?.account?.upnl != null ? `${n2(st.account.upnl)} USDT` : '—'} cls={st?.account?.upnl >= 0 ? 'ok' : 'neg'}

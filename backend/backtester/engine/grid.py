@@ -12,6 +12,7 @@ import numpy as np
 from ..data.datasets import DATASETS
 from ..data.repo import Repo
 from ..data.store import month_bounds_ms
+from ..symbols import spec
 from . import grid_kernel as K
 
 DAY_MS = 86_400_000
@@ -57,6 +58,7 @@ class GridConfig:
     qty_coef: float = 0.8
     qty_override: float | None = None
     mmr_pct: float = 0.65  # margen de mantenimiento (DOGEUSDT, primer nivel; comprobado con Binance)
+    min_notional: float | None = None  # orden mínima en USDT; None = la de la moneda (symbols.py)
     close_at_end: bool = True
     # Long/short: abrir a mercado la posición inicial al crear el bot (opción de Binance). Por defecto no.
     open_initial: bool = False
@@ -69,6 +71,10 @@ class GridConfig:
         d = dict(d)
         if "qty_coef" not in d and d.get("mmr_pct") == 0.5:
             d["mmr_pct"] = 0.65  # bots guardados con v0.2.x: el 0,5 % era el valor por defecto anterior
+        sp = spec(d.get("symbol", "DOGEUSDT"))
+        for k in ("tick", "qty_step", "mmr_pct"):  # lo que no venga, según la moneda
+            if d.get(k) is None:
+                d[k] = sp[k]
         cfg = cls(**{k: v for k, v in d.items() if k in known})
         cfg.validate()
         return cfg
@@ -93,6 +99,8 @@ class GridConfig:
             setattr(self, name, v)
 
         self.symbol = str(self.symbol).upper()
+        if self.min_notional is None:
+            self.min_notional = spec(self.symbol)["min_notional"]
         for d in ("start", "end"):
             try:
                 date.fromisoformat(getattr(self, d))
@@ -284,12 +292,12 @@ def estimate_liquidation(cfg: GridConfig, levels: np.ndarray, q: float, p0: floa
 
 
 def _qty(cfg: GridConfig, price: float | None = None) -> float:
-    """Cantidad por orden (DOGE). No depende del precio de arranque: usa la suma de los niveles."""
+    """Cantidad por orden (en la moneda). No depende del precio de arranque: usa la suma de los niveles."""
     if cfg.qty_override:
         return float(cfg.qty_override)
     q = cfg.qty_coef * cfg.investment * cfg.leverage / float(np.sum(cfg.levels()))
     if cfg.qty_step > 0:
-        q = math.floor(q / cfg.qty_step + 1e-9) * cfg.qty_step
+        q = round(math.floor(q / cfg.qty_step + 1e-9) * cfg.qty_step, 10)
     return q
 
 
@@ -558,9 +566,9 @@ def _build_result(cfg, levels, q, st, fills, eq, final_equity, coverage, mark_in
     total_bars = bars_1s + bars_1m
     warnings = []
     notional = q * float(levels[0])
-    if notional < MIN_NOTIONAL:
+    if notional < cfg.min_notional:
         warnings.append(
-            f"Cada orden vale ≈ {notional:.2f} USDT en el nivel más bajo: Binance exige al menos {MIN_NOTIONAL:.0f} USDT por orden. "
+            f"Cada orden vale ≈ {notional:.2f} USDT en el nivel más bajo: Binance exige al menos {cfg.min_notional:.0f} USDT por orden. "
             "Sube la inversión o baja la cantidad de grids."
         )
     if bars_1m and bars_1s:

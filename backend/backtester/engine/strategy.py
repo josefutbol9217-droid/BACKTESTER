@@ -18,8 +18,9 @@ from .. import ta
 from ..data.datasets import ALL_TFS, DERIVED_TFS, derived_kind
 from ..data.repo import Repo
 from ..data.store import month_bounds_ms
+from ..symbols import spec
 from . import signal_kernel as K
-from .grid import DAY_MS, MIN_NOTIONAL, Cancelled, _day_ms, _day_ranges, _months, load_month
+from .grid import DAY_MS, Cancelled, _day_ms, _day_ranges, _months, load_month
 
 TF_MS = {"1m": 60_000, **{tf: m * 60_000 for tf, m in DERIVED_TFS.items()}}
 MAX_INDICATORS = 5
@@ -179,6 +180,7 @@ class StrategyConfig:
     mmr_pct: float = 0.65
     tick: float = 0.00001
     qty_step: float = 1.0
+    min_notional: float | None = None  # orden mínima en USDT; None = la de la moneda (symbols.py)
     use_1s: bool = True
     close_at_end: bool = True
     notes: str = ""
@@ -187,7 +189,12 @@ class StrategyConfig:
     @classmethod
     def from_dict(cls, d: dict) -> StrategyConfig:
         known = {f.name for f in fields(cls)}
-        cfg = cls(**{k: v for k, v in dict(d).items() if k in known})
+        d = dict(d)
+        sp = spec(d.get("symbol", "DOGEUSDT"))
+        for k in ("tick", "qty_step", "mmr_pct"):  # lo que no venga, según la moneda
+            if d.get(k) is None:
+                d[k] = sp[k]
+        cfg = cls(**{k: v for k, v in d.items() if k in known})
         cfg.validate()
         return cfg
 
@@ -212,6 +219,8 @@ class StrategyConfig:
             setattr(self, name, v)
 
         self.symbol = str(self.symbol).upper()
+        if self.min_notional is None:
+            self.min_notional = spec(self.symbol)["min_notional"]
         self.name = str(self.name or "Mi estrategia")[:100]
         for d in ("start", "end"):
             try:
@@ -676,7 +685,7 @@ def _params(cfg: StrategyConfig, start_ms: int, end_ms: int) -> np.ndarray:
     prm[K.P_ASHORT] = 1.0 if cfg.direction in ("ambos", "short") else 0.0
     prm[K.P_START] = start_ms
     prm[K.P_END] = end_ms
-    prm[K.P_MINNOT] = MIN_NOTIONAL
+    prm[K.P_MINNOT] = cfg.min_notional
     prm[K.P_FUND] = 1.0 if cfg.funding else 0.0
     prm[K.P_TFMS] = TF_MS[cfg.timeframe]
     return prm
@@ -992,13 +1001,13 @@ def _build_result(cfg, bars, k0, k1, tr, eq_close, eq_low, eq_side, st, open_at_
                         "se asumió que primero tocó el stop (regla conservadora). Están marcadas en la lista.")
     if summary["skipped_entries"]:
         warnings.append(f"{summary['skipped_entries']} entrada(s) no se hicieron: la orden quedaba por debajo de "
-                        f"{MIN_NOTIONAL:.0f} USDT (mínimo de Binance) o no alcanzaba el capital.")
+                        f"{cfg.min_notional:.0f} USDT (mínimo de Binance) o no alcanzaba el capital.")
     if summary["rebuys_reduced"]:
         warnings.append(f"{summary['rebuys_reduced']} recompra(s) se hicieron con menos margen del pedido: no alcanzaba "
                         "el capital libre y se usó lo que quedaba.")
     if summary["rebuys_skipped"]:
         warnings.append(f"{summary['rebuys_skipped']} recompra(s) no se hicieron: sin capital libre suficiente para "
-                        f"una orden de {MIN_NOTIONAL:.0f} USDT (mínimo de Binance).")
+                        f"una orden de {cfg.min_notional:.0f} USDT (mínimo de Binance).")
     has_mark_any, no_mark_days = mark_info
     if summary["liquidations"]:
         warnings.append(f"La estrategia fue liquidada {summary['liquidations']} vez/veces (margen aislado).")

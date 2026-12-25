@@ -4,6 +4,7 @@ import { getJSON, sendJSON } from './api.js'
 import { fmtDur, todayIso } from './format.js'
 import { Field, NumInput, Stat } from './BotsView.jsx'
 import { EquityCharts, THEME } from './ResultCharts.jsx'
+import { SymbolSelect, assetOf, priceFormat, withSymbol } from './symbols.jsx'
 
 const usd = (v, d = 2) => (v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }))
 const num = (v, d = 5) => (v == null ? '—' : v.toLocaleString('es-ES', { maximumFractionDigits: d }))
@@ -22,7 +23,7 @@ const GROUP_HELP = {
 const EMPTY_GROUP = { logic: 'y', conds: [] }
 const ADD_GROUPS = ['long_add', 'short_add']
 const DIST_LABEL = { no: 'No usar', pct: '%', puntos: 'Puntos', atr: '× ATR' }
-const DIST_HINT = { pct: '% del precio de entrada.', puntos: 'Distancia en precio (USDT por DOGE).', atr: 'Múltiplos del ATR de la vela de la señal.' }
+const DIST_HINT = { pct: '% del precio de entrada.', puntos: 'Distancia en precio (USDT por moneda).', atr: 'Múltiplos del ATR de la vela de la señal.' }
 
 // --- valores de una condición ----------------------------------------------------------------------
 function operandKey(op) {
@@ -300,7 +301,7 @@ function DcaEditor({ cfg, set }) {
             {cover == null
               ? <>Con todas las recompras <b>no se liquida</b> aunque el precio caiga casi a cero.</>
               : <>Con todas las recompras hechas, aguanta {side > 0 ? 'una caída' : 'una subida'} de hasta <b>{num(cover, 1)} %</b> desde la
-                primera entrada antes de liquidarse.{cover < 80 && <> En los datos de DOGE hubo caídas de más del 60 % en minutos (10 de octubre de 2025).</>}</>}
+                primera entrada antes de liquidarse.{cover < 80 && <> El 10 de octubre de 2025 DOGE y otras monedas cayeron más del 60 % en minutos.</>}</>}
           </p>
           {plan.some((r) => r.liqBeforeNext) && (
             <p className="warn">⚠ En rojo: con ese apalancamiento la posición <b>se liquida antes de llegar a la recompra siguiente</b>.
@@ -319,6 +320,7 @@ function DcaEditor({ cfg, set }) {
 
 function Editor({ cfg, set, cat }) {
   const f = (k) => (v) => set({ ...cfg, [k]: v })
+  const A = assetOf(cfg.symbol)
   const inds = cfg.indicators
   const nextId = () => { for (let i = 1; ; i++) if (!inds.some((x) => x.id === `i${i}`)) return `i${i}` }
   const addInd = () => set({ ...cfg, indicators: [...inds, { id: nextId(), type: 'rsi', params: { length: 14, source: 'close' } }] })
@@ -336,6 +338,9 @@ function Editor({ cfg, set, cat }) {
     <div className="editor">
       <div className="form-grid">
         <Field label="Nombre de la estrategia"><input type="text" value={cfg.name} onChange={(e) => f('name')(e.target.value)} /></Field>
+        <Field label="Moneda" hint="Al cambiarla se ponen el tick, el paso de cantidad, la orden mínima y el margen de mantenimiento de esa moneda.">
+          <SymbolSelect value={cfg.symbol} onChange={(s, list) => set(withSymbol(cfg, s, list))} />
+        </Field>
         <Field label="Desde (UTC)"><input type="date" value={cfg.start} max={todayIso()} onChange={(e) => f('start')(e.target.value)} /></Field>
         <Field label="Hasta (incluido)"><input type="date" value={cfg.end} max={todayIso()} onChange={(e) => f('end')(e.target.value)} /></Field>
         <Field label="Temporalidad de las señales">
@@ -386,12 +391,12 @@ function Editor({ cfg, set, cat }) {
       <div className="form-grid">
         <Field label="Capital inicial (USDT)"><NumInput value={cfg.capital} onChange={f('capital')} /></Field>
         <Field label="Apalancamiento (x)" hint="Margen aislado: si se liquida, se pierde el margen de esa operación."><NumInput value={cfg.leverage} onChange={f('leverage')} /></Field>
-        <Field label="Tamaño de cada operación" hint={{ pct: 'Margen = este % del capital del momento (× apalancamiento = tamaño).', usdt: 'Margen fijo en USDT por operación.', doge: 'Cantidad fija de DOGE por operación.' }[cfg.size_mode]}>
+        <Field label="Tamaño de cada operación" hint={{ pct: 'Margen = este % del capital del momento (× apalancamiento = tamaño).', usdt: 'Margen fijo en USDT por operación.', doge: `Cantidad fija de ${A} por operación.` }[cfg.size_mode]}>
           <div className="row gap">
             <select value={cfg.size_mode} onChange={(e) => f('size_mode')(e.target.value)}>
               <option value="pct">% capital</option>
               <option value="usdt">USDT</option>
-              <option value="doge">DOGE</option>
+              <option value="doge">{A}</option>
             </select>
             <NumInput value={cfg.size_value} onChange={f('size_value')} />
           </div>
@@ -444,7 +449,7 @@ function Editor({ cfg, set, cat }) {
             </select>
           </Field>
           <Field label="Tick (mínimo cambio de precio)"><NumInput value={cfg.tick} onChange={f('tick')} /></Field>
-          <Field label="Paso de cantidad (DOGE)"><NumInput value={cfg.qty_step} onChange={f('qty_step')} /></Field>
+          <Field label={`Paso de cantidad (${A})`}><NumInput value={cfg.qty_step} onChange={f('qty_step')} /></Field>
         </div>
       </details>
     </div>
@@ -497,7 +502,7 @@ function Summary({ r }) {
         <p className="small muted">Salidas: {Object.entries(s.exit_reasons).map(([k, v]) => `${k} ${v}`).join(' · ')}</p>
       )}
       {s.open_at_end && (
-        <p className="small muted">Al final había un {s.open_at_end.side} abierto ({num(s.open_at_end.qty, 0)} DOGE, no realizado {usd(s.open_at_end.unrealized)} USDT){s.closed_at_end ? ': se cerró a mercado.' : '.'}</p>
+        <p className="small muted">Al final había un {s.open_at_end.side} abierto ({num(s.open_at_end.qty, 3)} {assetOf(r.config.symbol)}, no realizado {usd(s.open_at_end.unrealized)} USDT){s.closed_at_end ? ': se cerró a mercado.' : '.'}</p>
       )}
       {r.warnings.length > 0 && <ul className="warn small">{r.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
       <SideTable s={s} />
@@ -539,7 +544,7 @@ function SideTable({ s }) {
 // Velas de la estrategia con sus indicadores y operaciones; se centra en la operación elegida.
 const TF_SEC = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600, '2h': 7200, '4h': 14400, '1D': 86400 }
 
-function TradeChart({ sid, focus, version, tf }) {
+function TradeChart({ sid, focus, version, tf, symbol }) {
   const box = useRef(null)
   const box2 = useRef(null)
   const [data, setData] = useState(null)
@@ -562,7 +567,7 @@ function TradeChart({ sid, focus, version, tf }) {
     const chart = createChart(box.current, { ...THEME, autoSize: true })
     const series = chart.addCandlestickSeries({
       upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645',
-      priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
+      priceFormat: priceFormat(symbol),
     })
     const T = data.time
     series.setData(T.map((t, i) => ({ time: t, open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i] })))
@@ -621,7 +626,7 @@ function TradeChart({ sid, focus, version, tf }) {
   )
 }
 
-function Trades({ sid, total, onPick, picked }) {
+function Trades({ sid, total, onPick, picked, symbol }) {
   const [page, setPage] = useState(0)
   const [side, setSide] = useState('')
   const [flagged, setFlagged] = useState(false)
@@ -655,7 +660,7 @@ function Trades({ sid, total, onPick, picked }) {
       {exp?.err && <p className="warn small">{exp.err}</p>}
       {exp?.busy && <p className="muted small">Preparando el archivo…</p>}
       <table className="tbl small clickable">
-        <thead><tr><th>#</th><th>Lado</th><th>Entrada (UTC)</th><th>Precio</th><th>Salida (UTC)</th><th>Precio</th><th>DOGE</th><th>Resultado</th><th>% margen</th><th>Máx. a favor / en contra</th><th>Velas</th><th>Motivo</th><th>Acumulado</th></tr></thead>
+        <thead><tr><th>#</th><th>Lado</th><th>Entrada (UTC)</th><th>Precio</th><th>Salida (UTC)</th><th>Precio</th><th>{assetOf(symbol)}</th><th>Resultado</th><th>% margen</th><th>Máx. a favor / en contra</th><th>Velas</th><th>Motivo</th><th>Acumulado</th></tr></thead>
         <tbody>
           {data?.rows.map((r) => (
             <tr key={r.n} className={picked === r.n ? 'picked' : ''} onClick={() => onPick(r)} title={r.notes || 'Ver en el gráfico'}>
@@ -663,7 +668,7 @@ function Trades({ sid, total, onPick, picked }) {
               <td className={r.side === 'long' ? 'ok' : 'neg'}>{r.side}</td>
               <td>{utc(r.entry_time)}</td><td>{num(r.entry_price, 6)}</td>
               <td>{utc(r.exit_time)}</td><td>{num(r.exit_price, 6)}</td>
-              <td>{num(r.qty, 0)}</td>
+              <td>{num(r.qty, 3)}</td>
               <td className={signCls(r.pnl)}>{usd(r.pnl)}</td>
               <td className={signCls(r.pnl)}>{pct(r.pnl_pct)}</td>
               <td><span className="ok">{usd(r.runup)}</span> / <span className="neg">{usd(r.drawdown)}</span></td>
@@ -892,7 +897,7 @@ function OptResults({ res, show, setShow, apply }) {
   )
 }
 
-export default function StrategiesView() {
+export default function StrategiesView({ symbol = 'DOGEUSDT' }) {
   const [cat, setCat] = useState(null)
   const [list, setList] = useState(null)
   const [sel, setSel] = useState(null)
@@ -917,7 +922,7 @@ export default function StrategiesView() {
   const open = async (id) => {
     setErr(null); setResult(null); setFocus(null); setSel(id)
     if (id === 'nueva') {
-      const d = await getJSON('/api/strategies/defaults')
+      const d = await getJSON(`/api/strategies/defaults?symbol=${symbol}`)
       setCfg(d); setSaved(null)
       return
     }
@@ -985,7 +990,7 @@ export default function StrategiesView() {
         <button className="btn primary" onClick={() => open('nueva')}>＋ Nueva estrategia</button>
         {(list ?? []).map((b) => (
           <button key={b.id} className={`bot-item ${sel === b.id ? 'active' : ''}`} onClick={() => open(b.id)}>
-            <span>{b.name} <small className="muted">{b.timeframe}</small></span>
+            <span>{b.name} <small className="muted">{b.symbol && b.symbol !== 'DOGEUSDT' ? `${assetOf(b.symbol)} · ` : ''}{b.timeframe}</small></span>
             {b.last && <small className={signCls(b.last.pnl_pct)}>{pct(b.last.pnl_pct, 1)}</small>}
           </button>
         ))}
@@ -1032,8 +1037,8 @@ export default function StrategiesView() {
               <Summary r={result} />
             </section>
             <section className="card"><EquityCharts result={result} /></section>
-            <section className="card" ref={chartRef}><TradeChart sid={sel} focus={focus} version={result.saved} tf={result.config.timeframe} /></section>
-            <Trades sid={sel} total={result.n_trades} onPick={pick} picked={focus?.n} />
+            <section className="card" ref={chartRef}><TradeChart sid={sel} focus={focus} version={result.saved} tf={result.config.timeframe} symbol={result.config.symbol} /></section>
+            <Trades sid={sel} total={result.n_trades} onPick={pick} picked={focus?.n} symbol={result.config.symbol} />
           </>
         )}
       </div>

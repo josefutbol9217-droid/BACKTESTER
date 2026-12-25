@@ -57,7 +57,7 @@ def list_bots() -> list[dict]:
                 last = json.loads(res.read_text(encoding="utf-8")).get("summary")
             except (OSError, ValueError):
                 pass
-        out.append({"id": b["id"], "type": b["type"], "name": b["config"].get("name"), "updated": b.get("updated"),
+        out.append({"id": b["id"], "type": b["type"], "name": b["config"].get("name"), "symbol": b["config"].get("symbol", "DOGEUSDT"), "updated": b.get("updated"),
                     "last": None if last is None else {k: last.get(k) for k in ("pnl_pct", "pnl", "profitable", "liquidated")}})
     out.sort(key=lambda b: b.get("updated") or 0, reverse=True)
     return out

@@ -205,3 +205,5 @@ input[type=number], select { background: var(--bg); color: var(--text); border: 
 .draw-edit .swatch { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 2px solid transparent; }
 .draw-edit .swatch.on { border-color: #fff; }
 .draw-edit select { padding: 2px 4px; }
+.symbol-select { font-weight: 600; font-size: 13px; background: var(--panel, #1e222d); color: inherit; border: 1px solid #363a45; border-radius: 4px; padding: 2px 4px; }
+.tbl tr.sel td { background: rgba(41, 98, 255, 0.12); }

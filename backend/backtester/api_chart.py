@@ -93,7 +93,7 @@ def chart_data(body: ChartIn):
             continue
         out_inds.append({"id": ind["id"], "type": ind["type"], "params": ind["params"], "tfs": tfs,
                          "lines": rows, **({"events": events} if events is not None else {})})
-    return {"available": True, "tf": body.tf, "demo": body.demo,
+    return {"available": True, "tf": body.tf, "demo": body.demo, "symbol": body.symbol.upper(),
             **{c: raw[c][k:] for c in ("time", "open", "high", "low", "close", "volume")},
             "indicators": out_inds}
 
@@ -204,7 +204,11 @@ def put_layout(body: LayoutIn):
     styles = [i.get("style") if isinstance(i.get("style"), dict) else {} for i in inds]
     data = {"indicators": [{**c, "style": s, "tfs": clean_tfs(i.get("tfs"))}
                            for c, s, i in zip(clean, styles, inds)],
-            "drawings": clean_drawings(lay.get("drawings"))}
+            "drawings": clean_drawings(lay.get("drawings"))}  # dibujos de DOGEUSDT (como antes)
+    # dibujos de las otras monedas, por símbolo
+    other = lay.get("drawings_by") if isinstance(lay.get("drawings_by"), dict) else {}
+    data["drawings_by"] = {str(k).upper()[:20]: clean_drawings(v) for k, v in list(other.items())[:40]
+                           if str(k).upper() != "DOGEUSDT"}
     text = json.dumps(data, ensure_ascii=False)
     if len(text) > 400_000:
         raise HTTPException(400, "La configuración del gráfico es demasiado grande")

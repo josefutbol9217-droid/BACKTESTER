@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date, datetime, timedelta, timezone
 import threading
 
 from fastapi import APIRouter, HTTPException
@@ -12,9 +13,10 @@ from .api_data import service
 from .engine import analysis, bots, optimize, strategies
 from .engine.strategy import StrategyConfig, catalog, chart_window, run_strategy
 from .engine.grid import GridConfig, grid_estimates
-from .engine.grid import price_at
+from .engine.grid import _day_ms, _qty, price_at
 from .engine.jobs import BacktestJob
 from .paths import downloads_dir
+from .symbols import spec
 
 router = APIRouter(prefix="/api")
 
@@ -45,9 +47,43 @@ def list_bots():
     return bots.list_bots()
 
 
+def _last_day(symbol: str) -> date | None:
+    """Último día completo con velas de la moneda (o None si no hay datos)."""
+    try:
+        c = service().candles(symbol, "1D", None, 2)
+        if not c or len(c["time"]) < 2:
+            return None
+        return datetime.fromtimestamp(c["time"][-2], timezone.utc).date()
+    except Exception:
+        return None
+
+
 @router.get("/bots/defaults")
-def defaults():
-    return GridConfig().to_dict()
+def defaults(symbol: str = "DOGEUSDT"):
+    """Bot nuevo para la moneda: reglas de Binance de esa moneda y rango de ±10 % alrededor del último cierre."""
+    symbol = symbol.upper()
+    if symbol == "DOGEUSDT":
+        return GridConfig.from_dict({}).to_dict()
+    d = {"symbol": symbol}
+    last = _last_day(symbol)
+    if last is not None:  # el último mes con datos, con un rango de ±10 % alrededor del precio del inicio
+        d.update(start=(last - timedelta(days=29)).isoformat(), end=last.isoformat())
+        px = price_at(service().repo, symbol, _day_ms(d["start"]))
+        if px:
+            sp = spec(symbol)
+            rnd = lambda v: round(round(v / sp["tick"]) * sp["tick"], 10)  # noqa: E731
+            d.update(lower=rnd(px * 0.9), upper=rnd(px * 1.1))
+    try:
+        cfg = GridConfig.from_dict(d)
+        cfg.levels()
+    except ValueError:  # sin datos de la moneda: sus reglas, y el rango lo escribe el usuario
+        sp = spec(symbol)
+        return {**GridConfig().to_dict(), "symbol": symbol, "lower": None, "upper": None,
+                **{k: sp[k] for k in ("tick", "qty_step", "mmr_pct", "min_notional")}}
+    # menos grids si cada orden no llega al mínimo de Binance de la moneda (100 USDT en BTC)
+    while cfg.grids > 2 and _qty(cfg) * cfg.lower < cfg.min_notional:
+        cfg.grids = max(2, int(cfg.grids * 0.8))
+    return cfg.to_dict()
 
 
 @router.get("/bots/{bot_id}")
@@ -173,8 +209,8 @@ def strategy_catalog():
 
 
 @router.get("/strategies/defaults")
-def strategy_defaults():
-    return StrategyConfig().to_dict()
+def strategy_defaults(symbol: str = "DOGEUSDT"):
+    return StrategyConfig.from_dict({"symbol": symbol.upper()}).to_dict()
 
 
 @router.post("/strategies/validate")

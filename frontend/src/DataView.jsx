@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON, sendJSON } from './api.js'
 import { fmtBytes, fmtDay, fmtDur, fmtMs, fmtNum, todayIso } from './format.js'
+import { useSymbols } from './symbols.jsx'
 
-const SYMBOL = 'DOGEUSDT'
 const ACTIVE = ['preparando', 'descargando', 'pausado', 'importando']
 
 function Progress({ job, onAction }) {
@@ -14,7 +14,7 @@ function Progress({ job, onAction }) {
   return (
     <section className="card">
       <div className="row space">
-        <h3>{job.kind_of_job === 'import' ? 'Importación de paquetes' : <>Descarga {fmtDay(job.start)} → {fmtDay(job.end)}</>} <span className={`badge ${job.state}`}>{job.state}</span>{job.phase && <span className="muted small"> · {job.phase}</span>}</h3>
+        <h3>{job.kind_of_job === 'import' ? 'Importación de paquetes' : <>Descarga {job.symbol ? `${job.symbol} · ` : ''}{fmtDay(job.start)} → {fmtDay(job.end)}</>} <span className={`badge ${job.state}`}>{job.state}</span>{job.phase && <span className="muted small"> · {job.phase}</span>}</h3>
         <div className="row gap">
           {job.state === 'descargando' && <button className="btn" onClick={() => onAction('pause')}>⏸ Pausar</button>}
           {job.state === 'pausado' && <button className="btn" onClick={() => onAction('resume')}>▶ Continuar</button>}
@@ -90,12 +90,52 @@ function Packs({ busy, onImport, version }) {
   )
 }
 
+// Resumen de todas las monedas: qué hay descargado de velas 1m y funding.
+function Coins({ current, onPick, version }) {
+  const list = useSymbols()
+  const [inv, setInv] = useState({})
+  useEffect(() => {
+    let ok = true
+    Promise.all(list.map((s) => getJSON(`/api/data/inventory?symbol=${s.symbol}`).then((r) => [s.symbol, r]).catch(() => [s.symbol, null])))
+      .then((rows) => ok && setInv(Object.fromEntries(rows)))
+    return () => { ok = false }
+  }, [list, version])
+  const rng = (r, kind) => {
+    const d = r?.datasets.find((x) => x.kind === kind)
+    if (!d?.ranges.length) return <span className="muted">—</span>
+    return `${fmtDay(d.ranges[0][0])} – ${fmtDay(d.ranges[d.ranges.length - 1][1])}`
+  }
+  return (
+    <section className="card">
+      <h3>Monedas</h3>
+      <p className="muted small">Todas son <b>futuros perpetuos USDⓈ-M</b> de Binance (nada de spot). Se eligieron porque cotizan en futuros
+        desde 2020 (más de 5 años de historia, con las subidas y caídas de 2021-2022), tienen mucho volumen (de 46 a más de 11 000 millones de USDT al día
+        en 2026) y no son monedas estables. Elige una para ver y descargar sus datos; la moneda elegida se usa también en el gráfico.</p>
+      <table className="tbl">
+        <thead><tr><th>Moneda</th><th>En futuros desde</th><th>Velas 1m descargadas</th><th>Funding</th><th>Orden mínima</th><th></th></tr></thead>
+        <tbody>
+          {list.map((s) => (
+            <tr key={s.symbol} className={s.symbol === current ? 'sel' : ''}>
+              <td><b>{s.symbol}</b> <span className="muted small">{s.name}</span></td>
+              <td>{s.since}</td>
+              <td>{rng(inv[s.symbol], 'klines_1m')}</td>
+              <td>{rng(inv[s.symbol], 'funding')}</td>
+              <td>{s.min_notional} USDT</td>
+              <td>{s.symbol === current ? <b>elegida</b> : <button className="btn small" onClick={() => onPick(s.symbol)}>Elegir</button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
 function Ranges({ ranges }) {
   if (!ranges.length) return <span className="muted">Nada descargado</span>
   return <span>{ranges.map(([a, b]) => `${fmtDay(a)} – ${fmtDay(b)}`).join(' · ')}</span>
 }
 
-function DatasetRow({ d, busy, onVerify, onDelete, onDownload }) {
+function DatasetRow({ SYMBOL, d, busy, onVerify, onDelete, onDownload }) {
   const [gapList, setGapList] = useState(null)
   const [verify, setVerify] = useState(null)
   const showGaps = async () => {
@@ -143,7 +183,7 @@ function DatasetRow({ d, busy, onVerify, onDelete, onDownload }) {
   )
 }
 
-export default function DataView({ onDataChanged }) {
+export default function DataView({ symbol: SYMBOL, onPick, onDataChanged }) {
   const [inv, setInv] = useState(null)
   const [meta, setMeta] = useState(null)
   const [job, setJob] = useState(null)
@@ -155,7 +195,7 @@ export default function DataView({ onDataChanged }) {
 
   const refresh = useCallback(async () => {
     try { setInv(await getJSON(`/api/data/inventory?symbol=${SYMBOL}`)) } catch (e) { setErr(e.message) }
-  }, [])
+  }, [SYMBOL])
 
   useEffect(() => {
     getJSON('/api/data/datasets').then(setMeta).catch((e) => setErr(e.message))
@@ -209,6 +249,7 @@ export default function DataView({ onDataChanged }) {
     <div className="page">
       <section className="card">
         <h3>Descargar / actualizar datos — {SYMBOL}</h3>
+        {SYMBOL !== 'DOGEUSDT' && <p className="small">Para tener toda la historia de esta moneda, pon «Desde» en <button className="link" onClick={() => setStart('2020-01-01')}>2020-01-01</button>: lo que no existe en Binance (antes de que se listara) se salta solo.</p>}
         <p className="muted small">El programa revisa lo que ya tienes y baja <b>solo lo que falta</b>, todo del mercado de <b>futuros</b>. Usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API. Todo queda guardado en tu PC y se puede usar sin internet.</p>
         <p className="muted small">Primero baja los meses completos que ya están <b>preparados en la nube</b> (mucho más rápido, sobre todo las velas de 1 s) y después lo más reciente directo desde Binance. Se puede desactivar en «Configuración».</p>
         <div className="row gap wrap">
@@ -226,6 +267,8 @@ export default function DataView({ onDataChanged }) {
 
       <Progress job={job} onAction={action} />
 
+      <Coins current={SYMBOL} onPick={onPick} version={job?.state} />
+
       <Packs busy={busy} onImport={importPacks} version={job?.state} />
 
       <section className="card">
@@ -241,7 +284,7 @@ export default function DataView({ onDataChanged }) {
           <thead><tr><th>Datos</th><th>Rangos descargados</th><th>Huecos</th><th>Duplicados</th><th>Filas</th><th>Tamaño</th><th></th></tr></thead>
           <tbody>
             {inv?.datasets.filter((d) => d.market !== 'spot').map((d) => (
-              <DatasetRow key={d.kind} d={d} busy={busy} onVerify={verify} onDelete={del} onDownload={(k) => startSync([k])} />
+              <DatasetRow key={`${SYMBOL}-${d.kind}`} SYMBOL={SYMBOL} d={d} busy={busy} onVerify={verify} onDelete={del} onDownload={(k) => startSync([k])} />
             ))}
           </tbody>
         </table>

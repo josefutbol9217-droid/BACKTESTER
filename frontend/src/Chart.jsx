@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createChart, CrosshairMode, LineStyle, LineType } from 'lightweight-charts'
 import DrawingLayer, { DrawToolbar } from './Drawings.jsx'
+import { priceDecimals, priceFormat } from './symbols.jsx'
 
 const THEME = {
   layout: { background: { color: '#131722' }, textColor: '#d1d4dc', fontSize: 12 },
@@ -253,7 +254,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         const s = chart.addLineSeries({ color: l.color, lineWidth: st.width ?? (type === 'volumen' ? 1 : 2), priceScaleId, ...extra,
           lineType: tf && tf !== data.tf && st.mtfDraw === 'escalones' ? LineType.WithSteps : LineType.Simple, lineStyle: secondary ? LineStyle.Dashed : LineStyle.Solid,
           priceLineVisible: false, lastValueVisible: type !== 'volumen', crosshairMarkerVisible: false, title: tf && !it.overlay ? tf : '',
-          priceFormat: type === 'volumen' ? { type: 'volume' } : (it.overlay ? { type: 'price', precision: 5, minMove: 0.00001 }
+          priceFormat: type === 'volumen' ? { type: 'volume' } : (it.overlay ? priceFormat(data.symbol)
             : ['macd', 'atr'].includes(type) ? { type: 'price', precision: 6, minMove: 0.000001 } : { type: 'price', precision: 2, minMove: 0.01 }) })
         s.setData(tf && tf !== data.tf && st.mtfDraw !== 'escalones' ? diagonalData(l.values) : lineData(l.values))
         // un punto en cada cierre de la temporalidad mayor (donde empieza cada tramo)
@@ -277,7 +278,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
     const main = mk(mainBox.current, { timeScale: { ...THEME.timeScale, visible: panes.length === 0 && !maxPane } })
     const candles = main.addCandlestickSeries({
       upColor: '#089981', downColor: '#f23645', borderVisible: false, wickUpColor: '#089981', wickDownColor: '#f23645',
-      priceFormat: { type: 'price', precision: 5, minMove: 0.00001 },
+      priceFormat: priceFormat(data.symbol),
     })
     candles.setData(T.map((t, i) => ({ time: t, open: data.open[i], high: data.high[i], low: data.low[i], close: data.close[i] })))
     firstSeries.push(candles)
@@ -357,10 +358,11 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
 
   const n = data?.time?.length ?? 0
   const hi = hover ?? n - 1
+  const dec = priceDecimals(data?.symbol)
   const ohlc = n ? (
     <div className="legend-row ohlc">
-      <b>DOGEUSDT · {data.tf}</b>
-      {['A', 'M', 'm', 'C'].map((lab, j) => <span key={lab}>{lab} <span className={data.close[hi] >= data.open[hi] ? 'ok' : 'neg'}>{[data.open, data.high, data.low, data.close][j][hi]?.toFixed(5)}</span></span>)}
+      <b>{data.symbol || 'DOGEUSDT'} · {data.tf}</b>
+      {['A', 'M', 'm', 'C'].map((lab, j) => <span key={lab}>{lab} <span className={data.close[hi] >= data.open[hi] ? 'ok' : 'neg'}>{[data.open, data.high, data.low, data.close][j][hi]?.toFixed(dec)}</span></span>)}
       {(() => {
         // como TradingView: cambio de la vela respecto al cierre anterior (en la primera, respecto a su apertura)
         const ref = hi > 0 ? data.close[hi - 1] : data.open[hi]
@@ -368,7 +370,7 @@ export default function Chart({ data, layout, catalog, onChange, onEdit, onNeedM
         const pct = ref ? (ch / ref) * 100 : 0
         const cls = ch >= 0 ? 'ok' : 'neg'
         const sg = ch >= 0 ? '+' : '−'
-        return <span className={cls} title="Cambio respecto al cierre de la vela anterior">{sg}{Math.abs(ch).toFixed(5)} ({sg}{Math.abs(pct).toFixed(2).replace('.', ',')} %)</span>
+        return <span className={cls} title="Cambio respecto al cierre de la vela anterior">{sg}{Math.abs(ch).toFixed(dec)} ({sg}{Math.abs(pct).toFixed(2).replace('.', ',')} %)</span>
       })()}
       <span className="muted" title="Rango de la vela: del mínimo al máximo">rango {((data.high[hi] / data.low[hi] - 1) * 100).toFixed(2).replace('.', ',')} %</span>
     </div>

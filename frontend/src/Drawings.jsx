@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { priceDecimals } from './symbols.jsx'
 
 // Herramientas de dibujo sobre el gráfico de velas (como en TradingView). Cada dibujo guarda sus puntos en
 // tiempo (s, UTC) y precio, así se ve igual en cualquier temporalidad. El imán pega el punto al precio de
@@ -195,7 +196,7 @@ export default function DrawingLayer({ chart, series, data, drawings, onChange, 
     const [a, b, c] = P
     const out = { lines: [], polys: [], labels: [] }
     switch (d.type) {
-      case 'horizontal': out.lines.push([{ x: -10, y: a.y }, { x: W + 10, y: a.y }]); out.labels.push({ x: W - 4, y: a.y - 4, text: pts[0].price.toFixed(5), anchor: 'end' }); break
+      case 'horizontal': out.lines.push([{ x: -10, y: a.y }, { x: W + 10, y: a.y }]); out.labels.push({ x: W - 4, y: a.y - 4, text: pts[0].price.toFixed(priceDecimals(data?.symbol)), anchor: 'end' }); break
       case 'vertical': out.lines.push([{ x: a.x, y: -10 }, { x: a.x, y: H + 10 }]); break
       case 'tendencia': if (b) out.lines.push([a, b]); break
       case 'rayo': if (b) out.lines.push(extend(a, b, W, false, true)); break
@@ -226,7 +227,7 @@ export default function DrawingLayer({ chart, series, data, drawings, onChange, 
           const p1 = pts[1].price
           const bars = Math.round(logicalOf(pts[1].time) - logicalOf(pts[0].time))
           out.measure = { x: (a.x + b.x) / 2, y: Math.min(a.y, b.y) - 8, up: p1 >= p0,
-            text: `${(p1 - p0 >= 0 ? '+' : '') + (p1 - p0).toFixed(5)} (${pctTxt(p0, p1)}) · ${bars} velas` }
+            text: `${(p1 - p0 >= 0 ? '+' : '') + (p1 - p0).toFixed(priceDecimals(data?.symbol))} (${pctTxt(p0, p1)}) · ${bars} velas` }
           out.lines.push([{ x: (a.x + b.x) / 2, y: a.y }, { x: (a.x + b.x) / 2, y: b.y }, 'arrow'])
         }
         break

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJSON, sendJSON } from './api.js'
 import { fmtDur, todayIso } from './format.js'
 import { EquityCharts, GridBoxChart, PriceWithGrid } from './ResultCharts.jsx'
+import { SymbolSelect, assetOf, priceDecimals, withSymbol } from './symbols.jsx'
 
 const usd = (v, d = 2) => (v == null ? '—' : v.toLocaleString('es-ES', { minimumFractionDigits: d, maximumFractionDigits: d }))
 const num = (v, d = 5) => (v == null ? '—' : v.toLocaleString('es-ES', { maximumFractionDigits: d }))
@@ -44,10 +45,14 @@ export function NumInput({ value, onChange, optional, step = 'any', placeholder 
 
 function Editor({ cfg, set, estimate }) {
   const f = (k) => (v) => set({ ...cfg, [k]: v })
+  const A = assetOf(cfg.symbol)
   return (
     <div className="editor">
       <div className="form-grid">
         <Field label="Nombre del bot"><input type="text" value={cfg.name} onChange={(e) => f('name')(e.target.value)} /></Field>
+        <Field label="Moneda" hint="Al cambiarla se ponen el tick, el paso de cantidad, la orden mínima y el margen de mantenimiento de esa moneda.">
+          <SymbolSelect value={cfg.symbol} onChange={(s, list) => set(withSymbol(cfg, s, list))} />
+        </Field>
         <Field label="Desde (UTC)"><input type="date" value={cfg.start} max={todayIso()} onChange={(e) => f('start')(e.target.value)} /></Field>
         <Field label="Hasta (incluido)"><input type="date" value={cfg.end} max={todayIso()} onChange={(e) => f('end')(e.target.value)} /></Field>
       </div>
@@ -116,8 +121,8 @@ function Editor({ cfg, set, estimate }) {
           </Field>
           <Field label="Tick (mínimo cambio de precio)"><NumInput value={cfg.tick} onChange={f('tick')} /></Field>
           <Field label="Coeficiente de cantidad" hint="Binance: cantidad = coef × inversión × apalancamiento ÷ suma de los niveles. Con 0,8 coincide con la app."><NumInput value={cfg.qty_coef} onChange={f('qty_coef')} /></Field>
-          <Field label="Cantidad por orden fija (DOGE)" hint="Opcional: escribe la «Cant./orden» que muestra Binance para usarla exacta."><NumInput optional value={cfg.qty_override} step="1" onChange={f('qty_override')} /></Field>
-          <Field label="Margen de mantenimiento (%)" hint="0,65 % coincide con Binance para DOGE en posiciones chicas. Sube en posiciones grandes."><NumInput value={cfg.mmr_pct} onChange={f('mmr_pct')} /></Field>
+          <Field label={`Cantidad por orden fija (${A})`} hint="Opcional: escribe la «Cant./orden» que muestra Binance para usarla exacta."><NumInput optional value={cfg.qty_override} step="1" onChange={f('qty_override')} /></Field>
+          <Field label="Margen de mantenimiento (%)" hint={`Primer nivel de Binance para ${A} (aprox.; 0,65 % comprobado en DOGE). Sube en posiciones grandes.`}><NumInput value={cfg.mmr_pct} onChange={f('mmr_pct')} /></Field>
           <Field label="Al final de la prueba">
             <select value={cfg.close_at_end ? '1' : '0'} onChange={(e) => f('close_at_end')(e.target.value === '1')}>
               <option value="1">Cerrar la posición a mercado</option>
@@ -132,13 +137,13 @@ function Editor({ cfg, set, estimate }) {
           {estimate.error ? <span className="warn">{estimate.error}</span> : (
             <>
               <span>Ganancia por grid (después de comisiones): <b>{estimate.profit_pct_min === estimate.profit_pct_max ? `${num(estimate.profit_pct_min, 2)} %` : `${num(estimate.profit_pct_min, 2)} % – ${num(estimate.profit_pct_max, 2)} %`}</b></span>
-              <span>Cantidad por orden: <b>{num(estimate.qty_per_grid, 0)} DOGE</b> (≈ {usd(estimate.notional_per_order)} USDT)</span>
+              <span>Cantidad por orden: <b>{num(estimate.qty_per_grid, 3)} {A}</b> (≈ {usd(estimate.notional_per_order)} USDT)</span>
               <span>Distancia entre niveles: <b>{num(estimate.step_min, 6)}{estimate.step_max - estimate.step_min > 1e-9 ? ` – ${num(estimate.step_max, 6)}` : ''}</b></span>
               {estimate.start_price ? <span>Precio al inicio de la prueba: <b>{num(estimate.start_price)}</b></span>
                 : <span className="warn">No hay velas descargadas para la fecha de inicio (la cantidad se estimó con el precio medio del rango).</span>}
               {estimate.liquidation && <span>Liquidación como la muestra Binance al crear: <b className="neg">{binanceLiqText(estimate.liquidation)}</b></span>}
               {estimate.liquidation && <span>Peor caso (se llenan todas las órdenes en contra): <b className="neg">{liqText(estimate.liquidation)}</b></span>}
-              {estimate.notional_per_order < 5 && <span className="warn">Binance exige órdenes de al menos 5 USDT: sube la inversión o baja los grids.</span>}
+              {estimate.notional_per_order < (cfg.min_notional ?? 5) && <span className="warn">Binance exige órdenes de al menos {cfg.min_notional ?? 5} USDT en {cfg.symbol}: sube la inversión o el apalancamiento, o baja los grids.</span>}
             </>
           )}
         </div>
@@ -158,8 +163,10 @@ export function Stat({ label, value, cls, sub }) {
   )
 }
 
-function Summary({ r }) {
+function Summary({ r, symbol }) {
   const s = r.summary
+  const A = assetOf(symbol)
+  const px = (v) => num(v, priceDecimals(symbol))
   return (
     <>
       <div className={`verdict ${s.profitable ? 'good' : 'bad'}`}>
@@ -172,12 +179,12 @@ function Summary({ r }) {
         <Stat label="Rendimiento anual (simple)" value={pct(s.apr_pct, 1)} cls={signCls(s.apr_pct)} />
         <Stat label="Drawdown máximo" value={`${num(s.max_dd_pct, 2)} %`} cls="neg" sub={`${usd(s.max_dd)} USDT`} />
         <Stat label="Ganancia del grid (bruta)" value={`${usd(s.grid_profit)} USDT`} cls="ok" sub={`${num(s.cycles, 0)} ciclos · ${num(s.cycles_per_day, 1)} por día`} />
-        <Stat label="Órdenes del grid llenadas" value={num(s.grid_fills, 0)} sub={`${num(s.qty_per_grid, 0)} DOGE cada una`} />
+        <Stat label="Órdenes del grid llenadas" value={num(s.grid_fills, 0)} sub={`${num(s.qty_per_grid, 3)} ${A} cada una`} />
         <Stat label="Comisiones" value={`−${usd(s.fees)} USDT`} cls="neg" />
         <Stat label="Funding" value={`${usd(s.funding)} USDT`} cls={signCls(s.funding)} sub={s.funding < 0 ? 'pagado' : 'cobrado'} />
-        <Stat label="Precio de DOGE" value={`${num(s.start_price)} → ${num(s.end_price)}`} sub={pct(s.price_change_pct)} />
-        <Stat label="Posición máxima" value={`${num(s.max_position, 0)} DOGE`} />
-        <Stat label={s.closed_at_end ? 'Posición al final (se cerró)' : 'Posición al final (abierta)'} value={`${num(s.position_end, 0)} DOGE`}
+        <Stat label={`Precio de ${A}`} value={`${px(s.start_price)} → ${px(s.end_price)}`} sub={pct(s.price_change_pct)} />
+        <Stat label="Posición máxima" value={`${num(s.max_position, 3)} ${A}`} />
+        <Stat label={s.closed_at_end ? 'Posición al final (se cerró)' : 'Posición al final (abierta)'} value={`${num(s.position_end, 3)} ${A}`}
           sub={s.position_end ? `precio medio ${num(s.avg_price_end)} · no realizado ${usd(s.unrealized_end)}` : null} />
         <Stat label="Liquidación, peor caso" value={liqText(s.est_liquidation) ?? '—'} sub={`si se llenan todas las órdenes en contra · Binance al crear: ${binanceLiqText(s.est_liquidation) ?? '—'}`} />
         <Stat label="Datos usados" value={`${num(s.days_1s, 0)} días en 1 s · ${num(s.days_1m, 0)} en 1 m`} sub={`${num(s.bars_1s + s.bars_1m, 0)} velas en ${num(s.elapsed_s, 1)} s`} />
@@ -242,7 +249,7 @@ function Fills({ botId, total }) {
 }
 
 // --- pantalla ---------------------------------------------------------------------------------
-export default function BotsView() {
+export default function BotsView({ symbol = 'DOGEUSDT' }) {
   const [bots, setBots] = useState([])
   const [sel, setSel] = useState(null) // id del bot elegido, o 'nuevo'
   const [cfg, setCfg] = useState(null)
@@ -262,7 +269,7 @@ export default function BotsView() {
   const openBot = async (id) => {
     setErr(null); setResult(null); setSel(id)
     if (id === 'nuevo') {
-      const d = await getJSON('/api/bots/defaults')
+      const d = await getJSON(`/api/bots/defaults?symbol=${symbol}`)
       setCfg(d); setSaved(null)
       return
     }
@@ -327,7 +334,7 @@ export default function BotsView() {
         <button className="btn primary" onClick={() => openBot('nuevo')}>＋ Nuevo bot de grid</button>
         {bots.map((b) => (
           <button key={b.id} className={`bot-item ${sel === b.id ? 'active' : ''}`} onClick={() => openBot(b.id)}>
-            <span>{b.name}</span>
+            <span>{b.name} {b.symbol && b.symbol !== 'DOGEUSDT' && <small className="muted">{assetOf(b.symbol)}</small>}</span>
             {b.last && <small className={b.last.liquidated ? 'neg' : signCls(b.last.pnl_pct)}>{b.last.liquidated ? 'liquidado' : pct(b.last.pnl_pct, 1)}</small>}
           </button>
         ))}
@@ -372,7 +379,7 @@ export default function BotsView() {
             <section className="card">
               <div className="row space"><h3>Resultado</h3><span className="muted small">{utc(result.summary.start_time)} → {utc(result.summary.end_time)} UTC</span></div>
               {dirty && <p className="warn small">Cambiaste la configuración: este resultado es de la versión anterior. Pulsa «Guardar y probar».</p>}
-              <Summary r={result} />
+              <Summary r={result} symbol={cfg.symbol} />
             </section>
             <section className="card"><EquityCharts result={result} /></section>
             <section className="card"><PriceWithGrid result={result} /></section>

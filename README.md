@@ -1,6 +1,6 @@
-# Backtester DOGEUSDT
+# Backtester de futuros USDⓈ-M (DOGEUSDT, BTCUSDT, XRPUSDT, TRXUSDT…)
 
-Programa de escritorio para Windows (compatible con Windows 8/8.1 de 64 bits) para ver velas de los futuros de Binance y probar estrategias al estilo del «Probador de estrategias» de TradingView.
+Programa de escritorio para Windows (compatible con Windows 8/8.1 de 64 bits) para ver velas de los futuros perpetuos de Binance y probar estrategias al estilo del «Probador de estrategias» de TradingView.
 
 El plan completo está en [`PLAN.md`](PLAN.md) y los requisitos originales en [`PROMPT_backtester.md`](PROMPT_backtester.md).
 
@@ -23,6 +23,20 @@ En la pestaña **Datos**:
 1. Elige las fechas **Desde** y **Hasta** y marca qué quieres descargar. Las velas de 1m de futuros son la base: todas las demás temporalidades se calculan a partir de ellas.
 2. Pulsa **Descargar / actualizar datos**. El programa baja **solo lo que falta**, verifica cada archivo con su CHECKSUM y lo convierte a formato binario. Puedes pausar o cancelar; al volver, retoma donde quedó.
 3. La tabla **Lo que tienes descargado** muestra los rangos, huecos, duplicados y tamaño en disco, con botones para descargar lo que falta, verificar o borrar.
+
+### Monedas
+
+Arriba a la izquierda (en «Gráfico» y «Datos») eliges la moneda. Cada bot y cada estrategia tiene además su campo **Moneda**. Al cambiarla se ponen solos el tick, el paso de cantidad, la orden mínima y el margen de mantenimiento de esa moneda (se pueden cambiar en «Avanzado»). Los dibujos del gráfico se guardan por moneda.
+
+Hay 12 monedas, todas **futuros perpetuos USDⓈ-M** (nada de spot): DOGE, BTC, ETH, SOL, XRP, BNB, ADA, LINK, AVAX, LTC, BCH y TRX. Se eligieron el 25-dic-2026 de los 935 pares USDT de futuros de Binance con estos criterios:
+- **Historia:** cotizan en futuros desde 2020, así que tienen más de 5 años de datos, incluidas las subidas de 2021 y las caídas de 2022 (86 pares cumplen).
+- **Siguen activas** en noviembre de 2026 (75 pares).
+- **Volumen alto:** de 46 a más de 11 000 millones de USDT por día de media entre junio y noviembre de 2026. Mucho volumen significa poco deslizamiento y que las órdenes límite se llenan como en el backtest.
+- **No son monedas estables** y no cambiaron de nombre, porque un cambio de nombre corta la historia.
+
+Se dejaron fuera monedas con mucho volumen pero poco recomendables para empezar: ZEC (rango diario del 9,8 %, muy explosiva) y NEAR, UNI o AAVE (menos volumen que las elegidas). Se pueden agregar más adelante.
+
+Orden mínima de Binance: 5 USDT, salvo BTC (100 USDT) y ETH (20 USDT). Si tu PC puede leer la información pública de Binance, el programa actualiza solo el tick, el paso y la orden mínima. No usa claves para eso.
 
 Todo es del mercado de **futuros USDⓈ-M**. El programa usa solo datos públicos de Binance: no necesita tu cuenta ni claves de API, y no puede operar. En **Configuración** eliges la carpeta de datos.
 

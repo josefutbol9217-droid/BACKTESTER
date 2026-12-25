@@ -135,6 +135,21 @@ def create_app(state: AppState | None = None) -> FastAPI:
     app.add_event_handler("shutdown", shutdown_backtest)
     app.add_event_handler("shutdown", shutdown_service)
 
+    from . import symbols as sym
+
+    cache = app_state_dir() / "monedas_binance.json"
+    sym.load_cache(cache)
+
+    def _refresh_symbols():
+        threading.Thread(target=sym.refresh_from_binance, args=(cache,), daemon=True, name="monedas").start()
+
+    app.add_event_handler("startup", _refresh_symbols)
+
+    @app.get("/api/symbols")
+    def symbols_list():
+        """Monedas disponibles y sus reglas (tick, paso de cantidad, orden mínima, margen de mantenimiento)."""
+        return {"symbols": sym.all_specs()}
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "version": __version__}

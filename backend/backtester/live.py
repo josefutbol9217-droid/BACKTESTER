@@ -87,7 +87,7 @@ ERROR_HINTS = {
     -2015: "Clave API rechazada: debe ser una clave creada en Binance Demo Trading, con permiso de futuros.",
     -1021: "La hora de la PC está desfasada; el programa la corrige sola, vuelve a intentar.",
     -2019: "No hay margen suficiente en la cuenta demo.",
-    -4164: "La orden es menor que el mínimo de Binance (5 USDT de valor). Sube el margen o el apalancamiento.",
+    -4164: "La orden es menor que el mínimo de Binance (5 USDT de valor; 20 en ETH y 100 en BTC). Sube el margen o el apalancamiento.",
 }
 
 
