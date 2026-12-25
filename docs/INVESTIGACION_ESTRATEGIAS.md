@@ -1,7 +1,7 @@
 # Investigación de estrategias — DOGEUSDT futuros (USDⓈ-M)
 
 Bitácora de lo que se ha probado con datos reales, qué funciona y qué no. Se va completando con cada prueba.
-Última actualización: 23 de diciembre de 2026 (retrocesos 1h/4h, fin de la tendencia).
+Última actualización: 25 de diciembre de 2026 (grid de un día ×15).
 
 ## 1. Objetivo y reglas del juego
 
@@ -147,6 +147,32 @@ En el programa: indicador «Divergencias del RSI», opción «Fin de la tendenci
 - ×2 en el swing sigue liquidándose: el short de mayo-2021 (0,3907) tuvo una subida en contra del +49 % (0,58).
 - **Lo que NO sirvió:** pasar a neutral cuando el RSI cruza su EMA en contra (swing −47 %; el RSI 28 cruza su EMA
   muy seguido: 47 cambios) y la variante que vuelve al cruzar a favor (179 cambios, +90 %).
+
+### 3.7 Grid estrecho de un día con apalancamiento alto (el bot real del 15-oct-2026) — probado el 25-dic-2026
+
+Bot real del usuario: long, 0,07631–0,08113 (rango 6 %), 24 grids geométricos, 11 USDT ×15, 8 h 6 min → **+0,79 USDT
+(+7,3 %)**, 72 ciclos. El backtest con datos de 1 segundo da +0,64 USDT con 56 ciclos (ganancia del grid 0,76 vs 0,82
+real): el programa reproduce este tipo de bot con un error de ≈10 %, algo por debajo de la realidad.
+
+**El mismo bot, arrancado cada día** (100 USDT, 24 grids geométricos, 24 h, sin posición inicial). Datos de 1 segundo,
+2025-01 → 2026-11 (698 días); 2021–2024 con velas de 1 minuto da lo mismo:
+
+| Bot | Media por día | Días ≥ +5 % | Días ≤ −10 % | Peor día | Liquidado |
+|---|---|---|---|---|---|
+| Rango 6 %, ×15, long siempre | −1,47 % | 15 % | 13 % | −100 % | 3 |
+| Rango 6 %, ×15, neutral | −2,85 % | 32 % | 22 % | −100 % | 4 |
+| Rango 6 %, ×15, a favor de la tendencia | −0,68 % | 14 % | 10 % | −74 % | 0 |
+| Rango 12 %, ×15, a favor de la tendencia | −0,03 % | 7 % | 4 % | −66 % | 0 |
+| Rango 12 %, ×5, a favor de la tendencia | −0,01 % | 0 % | 2 % | −22 % | 0 |
+
+- La **mediana es positiva** (+0,9 % con ×15: la mitad de los días gana algo), pero los días en que el precio sale del
+  rango pierden más de lo que ganan los días buenos. Un día de +7 % ocurre ≈1 de cada 7; uno de −10 % o peor, ≈1 de 8.
+- Stop a 1 % fuera del rango: limita el peor día (−14 %), pero la media sigue negativa.
+- A favor de la tendencia del diario siempre es mejor que neutral o siempre long.
+- **Filtro posible (falta confirmar):** arrancar solo si el día anterior se movió < 1,8 %, a favor de la tendencia,
+  rango 12 % ×15 → +0,18 %/día (2021–24) y +0,62 %/día (2025–26), 2,5 bots por semana, sin liquidaciones, peor −48 %.
+  Con < 1,0 % o < 2,5 % el resultado cambia mucho: frágil, probablemente casualidad.
+- **Conclusión:** +7–10 % en un día con un grid ×15 es posible, pero no repetible: en promedio no gana.
 
 ## 4. Lo que NO funciona (no volver a probar igual)
 
