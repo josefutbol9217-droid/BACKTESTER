@@ -284,6 +284,26 @@ alejó 10 % de la EMA antes de que haya 2 cierres seguidos del otro lado.
   2023-26. Peor caso −13 % (short) y −26 % (long): solo sirve sin apalancamiento o con ×2 como mucho.
 - **Pocos casos** (49 en 6 años y 12 monedas). Hay que confirmarlo con más monedas antes de usarlo.
 
+### 3.13 Divergencia del diario + cruce de la EMA 100 como confirmación (27-dic-2026)
+
+Idea del usuario: primero se forma la divergencia del diario (RSI 28 + EMA 200) y después el precio cruza la
+EMA 100 en la misma dirección; las dos juntas confirman la tendencia. DOGE diario ×1, mayo-2021 → dic-2026:
+
+| Regla | Fin de la tendencia | Ops | Ganan | Total | Caída máx. |
+|---|---|---|---|---|---|
+| Solo divergencia | señal contraria | 12 | 75 % | +2043 % | 82 % |
+| Divergencia **y** precio del lado de la EMA 100 | señal contraria | 11 | **82 %** | +1078 % | 83 % |
+| Solo divergencia | invalidación del precio | 21 | 52 % | +3423 % | 67 % |
+| Divergencia **y** EMA 100 | invalidación del precio | 13 | **77 %** | +1874 % | 70 % |
+
+- La EMA 100 **sube el porcentaje de aciertos** y quita entradas malas, pero entra más tarde y se pierde el inicio
+  de los movimientos: gana menos en total y la caída máxima no baja.
+- **No confirma más rápido:** casi siempre el RSI cruza su EMA 200 antes de que el precio cruce la EMA 100. Entrar
+  con el primero de los dos cruces da casi lo mismo que solo la divergencia.
+- La operación que más pierde (long oct-2021 → abr-2024, −30 %) no la quita ninguna de las dos reglas.
+- Con los ajustes de DOGE, en BTC, XRP, SOL, BNB, BCH y TRX la estrategia se liquida en algún short de ×1. Cada
+  moneda necesita sus propios periodos (como dijo el usuario: BTC con RSI 42).
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
