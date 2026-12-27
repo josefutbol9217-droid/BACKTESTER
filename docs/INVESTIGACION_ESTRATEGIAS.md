@@ -275,6 +275,7 @@ short al revés. RSI 14 y 28, SL no / 2 %, 100 % del capital ×1, comisiones rea
 | Grid neutral fijo | Pierde: DOGE se mueve en tendencias largas |
 | Apalancamiento ×2 o más en posiciones largas en el tiempo | El desplome del 10-oct-2025 (−61,7 %, entrada 0,2190 → mínimo 0,08385) liquida ×2 y más |
 | 1 USDT con todo el capital ×10 | Pierde en todas las variantes; ×5 queda bajo el mínimo de 5 USDT por orden |
+| Stoch RSI 42 42 3 3 en 1m: el rebote al tocar 15 (o 10, 5) y 85 (o 90, 95) | Estudio del 27-dic-2026, DOGE jul-2020 → dic-2026, unas 90 000 veces por lado. Después de tocar 15, el precio sube 0,3 % antes de bajar 0,3 % el **49 %** de las veces; en un minuto cualquiera, el 48,7 %. Arriba de 85 baja primero el 52 %; al azar, el 51 %. Pasa lo mismo con 0,1 % a 2 % y en todos los años. El estocástico siempre se da la vuelta porque va de 0 a 100, pero el precio no |
 
 ## 5. Reglas de riesgo aprendidas
 
