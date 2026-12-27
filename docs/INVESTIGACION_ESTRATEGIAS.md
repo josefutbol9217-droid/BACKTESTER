@@ -263,6 +263,27 @@ short al revés. RSI 14 y 28, SL no / 2 %, 100 % del capital ×1, comisiones rea
 - Muchas versiones ganan en 2021–24 y pierden en 2025–26: DOGE cambió de comportamiento.
 - Falta probar: usar estos momentos para **arrancar un grid** (no una orden única), con salida en el borde a favor.
 
+### 3.12 Rechazo en la EMA 100 del diario (27-dic-2026, prometedor, pocos casos)
+
+Idea del usuario: en tendencia bajista, el precio sube, toca la EMA 100 diaria y se regresa; se confirma con
+velas rojas. Lo mismo al revés en tendencia alcista. Estudio en velas diarias de las 12 monedas, 2020 → dic-2026.
+Toque = los 5 cierres anteriores del mismo lado de la EMA 100 y la mecha la toca. «Se regresó» = el precio se
+alejó 10 % de la EMA antes de que haya 2 cierres seguidos del otro lado.
+
+| Caso | Bajista (toca desde abajo) | Alcista (toca desde arriba) |
+|---|---|---|
+| Todos los toques | 365 veces, se regresó 28,5 % | 446, 38,3 % |
+| La vela del toque cierra a favor de la tendencia (rechazo) | 51, **58,8 %** | 64, **60,9 %** |
+| La vela del toque cierra al otro lado | 314, 23,6 % | 382, 34,6 % |
+| Rechazo + otra vela igual (2 rojas / 2 verdes) | 20, **70 %** | 29, **72,4 %** |
+
+- Lo que más importa es **cómo cierra la vela que toca**. Si cierra al otro lado de la EMA, casi siempre la rompe.
+- La divergencia del RSI no ayuda aquí: casi nunca está formada todavía (4 de 20 y 6 de 29 casos), y no mejora el resultado.
+- Como operación (entrada al cierre de la 2.ª vela, objetivo 10 %, salida con 2 cierres al otro lado de la EMA):
+  short +3,0 % de media (20 veces, gana el 60 %), long +2,7 % (29 veces, gana el 62 %). Positivo en 2020-22 y en
+  2023-26. Peor caso −13 % (short) y −26 % (long): solo sirve sin apalancamiento o con ×2 como mucho.
+- **Pocos casos** (49 en 6 años y 12 monedas). Hay que confirmarlo con más monedas antes de usarlo.
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
