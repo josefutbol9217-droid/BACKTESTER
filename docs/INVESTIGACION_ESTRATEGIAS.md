@@ -330,6 +330,22 @@ sobre el último máximo de 10 velas, ×1, comisiones incluidas):
 Todas pierden en 2021-23 por el tramo long de oct-2021 → abr-2024, que nació de una divergencia débil (4 de 10). La
 mejor es el rechazo en la EMA 100 de 4h. Siguiente paso: repetirla solo en tramos de divergencias fuertes.
 
+### 3.15 RSI 28 de 30m contra la tendencia del diario, con recompras (28-dic-2026, el más prometedor hasta ahora)
+
+Idea del usuario: dentro de la tendencia del diario, cuando el RSI 28 de 30m sube contra la tendencia y se
+rechaza, el precio cae fuerte; los rebotes por divergencias de 30m son cada vez más débiles. Se opera solo a
+favor de la tendencia, y todo se cierra cuando el diario cambia. DOGE 2021-2026, 12 tramos, ×1, comisiones.
+
+- Short cuando el RSI 28 de 30m pasa de 65 y vuelve a bajar de 65; long cuando baja de 35 y vuelve a subir.
+- Recompras: 3 entradas de 1/3 del capital, a 0 %, +5 % y +10 % en contra de la primera. Objetivo: 3 % desde el
+  precio medio. Sin stop: si no llega, se cierra al cambiar la tendencia del diario.
+- Resultado: 125 operaciones, ganan el 94 %, +0,81 % de media; positivo en 2021-23 (+0,78) y 2024-26 (+0,82).
+  Peor: −26,7 % (long nov-2021) y −24,1 % (long ene-2026), los dos en tramos de divergencias débiles (4 y 3 de 10).
+- Solo en tramos de divergencias fuertes (7-10 de 10): 90 operaciones, 94 %, +1,23 % de media, peor −5,3 %.
+- Sin recompras y con objetivos más largos se gana más por operación (+2 a +3,5 %), pero hay pérdidas de −79 %
+  (short de marzo-2021, antes de la subida de DOGE ×10): una sola pérdida borra 25-30 ganancias.
+- Ojo: el filtro de fuerza se eligió viendo los mismos 12 tramos. Hay que confirmarlo en otras monedas.
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
