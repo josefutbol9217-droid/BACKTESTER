@@ -304,6 +304,32 @@ EMA 100 en la misma dirección; las dos juntas confirman la tendencia. DOGE diar
 - Con los ajustes de DOGE, en BTC, XRP, SOL, BNB, BCH y TRX la estrategia se liquida en algún short de ×1. Cada
   moneda necesita sus propios periodos (como dijo el usuario: BTC con RSI 42).
 
+### 3.14 Fuerza de la divergencia y órdenes únicas dentro del tramo (28-dic-2026)
+
+**Fuerza:** una divergencia del diario es «fuerte» si aparece con muchos periodos de RSI (probados 14, 21, 28, 35,
+42, 50, 60, 70, 80 y 100). En DOGE, las fuertes (7-10 periodos, 22 casos) tuvieron en 90 días una mediana de
+12,6 % en contra; las de 4-6 periodos, 25,4 %; las de 1-3, 29 %. Tramos de la estrategia de swing según la fuerza de
+la divergencia que los abrió: fuertes 5 de 5 ganan (+35 %, +55 %, +35 %, +41 %, +17 %); débiles: −30,5 %
+(oct-2021 → abr-2024), −28,9 % (ene-2026) y +249 % (ago-2024). Pocos casos, pero apunta a filtrar las débiles.
+La divergencia alcista del 21-dic-2026 aparece con los 10 periodos.
+
+**Tramo bajista 17-dic-2024 → 22-abr-2025** (el que marcó el usuario): 24 rebotes de 8 % o más en 4h, de +10 % a
++45 %. Los rebotes grandes (+30 a +45 %) llegaron con RSI28 de 4h ≥ 60 y el precio 15-21 % sobre la EMA 100 de 4h;
+los chicos se frenaron cerca de esa EMA (±6 %).
+
+**Órdenes únicas a favor de la tendencia del diario** (short en tramo bajista, long en alcista; objetivo 8 %, stop
+sobre el último máximo de 10 velas, ×1, comisiones incluidas):
+
+| Regla | En el tramo marcado | Todos los tramos 2021-26 | 2021-23 | 2024-26 |
+|---|---|---|---|---|
+| Rechazo en la EMA 100 de 4h | 9 ops, 67 %, +4,3 % media | 178 ops, 48 %, +0,64 % | −0,21 % | +1,51 % |
+| Rechazo en la EMA 100 de 1h | 32 ops, 47 %, +1,9 % | 480 ops, 36 %, +0,22 % | −0,37 % | +0,74 % |
+| RSI28 de 4h vuelve a cruzar su EMA 200 | 19 ops, 47 %, +0,55 % | 236, 47 %, +0,30 % | −0,59 % | +1,17 % |
+| RSI28 de 4h llega a 60/40 y gira | 7 ops, 57 %, +2,9 % | 115, 39 %, −0,30 % | −1,50 % | +1,55 % |
+
+Todas pierden en 2021-23 por el tramo long de oct-2021 → abr-2024, que nació de una divergencia débil (4 de 10). La
+mejor es el rechazo en la EMA 100 de 4h. Siguiente paso: repetirla solo en tramos de divergencias fuertes.
+
 ## 4. Lo que NO funciona (no volver a probar igual)
 
 | Idea | Por qué no |
